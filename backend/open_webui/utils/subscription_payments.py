@@ -141,7 +141,7 @@ async def plans_with_capacity(request, user):
              'merchant_name': 'Kividas 订阅'} for tier in tiers]
 
 
-async def create_checkout(request, user, tier_id, chain_id):
+async def create_checkout(request, user, tier_id, chain_id, *, renewal_id=None, expected_expiry=None):
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db
     from open_webui.models.users import User
@@ -161,6 +161,10 @@ async def create_checkout(request, user, tier_id, chain_id):
             raise HTTPException(404, '此订阅档位已停用')
         now = int(time.time())
         current_amount = Decimal(str(tier.price_usd))
+        current = await UserSubscriptions.get_active_for_user(user.id, db=db)
+        if renewal_id and (not current or current.id != renewal_id or current.tier_id != tier_id or
+                current.expires_at != expected_expiry):
+            raise HTTPException(409, '当前订阅或到期时间已变更，请刷新后确认')
         orders = (await db.execute(select(SubscriptionOrder).where(SubscriptionOrder.user_id == user.id,
             SubscriptionOrder.tier_id == tier_id,
             SubscriptionOrder.status.in_(OPEN_STATUSES), SubscriptionOrder.activated == False)
@@ -173,6 +177,10 @@ async def create_checkout(request, user, tier_id, chain_id):
                 if order.chain_id == chain_id and order.status in ('CREATING', 'PENDING')
                 and order.expires_at > now and Decimal(order.amount) == current_amount), None)
         if existing:
+            if renewal_id:
+                quote = await db.get(CommerceTransaction, existing.id)
+                if not quote or quote.renewal_subscription_id != renewal_id:
+                    raise HTTPException(409, '请先处理已有订阅订单')
             order_id = existing.id
         else:
             logical = 'kvs-' + uuid.uuid4().hex
@@ -183,11 +191,11 @@ async def create_checkout(request, user, tier_id, chain_id):
             capacity = await purchase_capacity(request, user.id, link.kyber_user_id, db=db)
             if not capacity.get(tier_id, {}).get('can_purchase'):
                 raise HTTPException(409, '当前套餐暂无可购买名额')
-            current = await UserSubscriptions.get_active_for_user(user.id, db=db)
             await hold_stock(request, db, order_id, user.id, tier_id,
                 0 if current and current.tier_id == tier_id else 1, now+900)
             db.add(CommerceTransaction(id=order_id, source='subscription', logical_order_id=logical,
-                user_id=user.id, tier_id=tier_id, tier_name=tier.name, quantity=1, duration_days=tier.duration_days,
+                user_id=user.id, tier_id=tier_id, tier_name=tier.name, quantity=1,
+                renewal_subscription_id=renewal_id, duration_days=30 if renewal_id else tier.duration_days,
                 unit_price=current_amount, amount=current_amount, chain_id=chain_id, status='CREATING', fulfilled=False, stock_backed=True,
                 expires_at=now+900, created_at=now, updated_at=now))
             db.add(SubscriptionOrder(id=order_id, logical_order_id=logical, user_id=user.id, tier_id=tier_id,
@@ -202,6 +210,7 @@ async def sync_checkout(request, user, order_id):
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db
     from open_webui.models.subscriptions import SubscriptionOrder, SubscriptionTiers, SubscriptionOrders
+    from open_webui.models.commerce import CommerceTransaction
     from open_webui.utils.claude_allocation import change_subscription, cancel_reservation, propagate
     from open_webui.utils.subscription import get_subscription_state, sync_user_rate_limits_to_kyber
     data = {}
@@ -209,6 +218,9 @@ async def sync_checkout(request, user, order_id):
         order = (await db.execute(select(SubscriptionOrder).where(SubscriptionOrder.id == order_id).with_for_update())).scalar_one_or_none()
         if not order or order.user_id != user.id or not order.logical_order_id.startswith('kvs-'):
             raise HTTPException(404, 'Order not found')
+        quote_row = await db.get(CommerceTransaction, order.id)
+        duration = quote_row.duration_days if quote_row else None
+        renewal_id = quote_row.renewal_subscription_id if quote_row else None
         cancelled = order.status == 'CANCELLED'
         if not order.activated and order.status in (*OPEN_STATUSES, 'EXPIRED', 'FAILED', 'CANCELLED') and order.status != 'PAID_REQUIRES_ADMIN':
             stalled = order.status == 'CREATING' and order.expires_at <= int(time.time())
@@ -246,14 +258,11 @@ async def sync_checkout(request, user, order_id):
             if not order.activated:
                 # Only confirmed money may reserve a seat. A sold-out race keeps
                 # the verified payment for administrator handling without granting access.
-                from open_webui.models.commerce import CommerceTransaction
-                async with get_async_db() as db:
-                    saved_quote = await db.get(CommerceTransaction, order.id)
-                    duration = saved_quote.duration_days if saved_quote and saved_quote.duration_days else tier.duration_days
-                await change_subscription(request, user.id, order.tier_id, duration_days=duration,
+                await change_subscription(request, user.id, order.tier_id, duration_days=duration or tier.duration_days,
                     operation_id=order.logical_order_id, order_id=order.id)
             await propagate(request, order.logical_order_id)
-            if not await sync_user_rate_limits_to_kyber(request, user.id):
+            needs_sync = not renewal_id or getattr(request.app.state.config, 'ENABLE_KYBER_TOKEN_BILLING', False)
+            if needs_sync and not await sync_user_rate_limits_to_kyber(request, user.id):
                 raise HTTPException(503, '付款已确认，订阅正在同步，请稍后刷新')
             fulfilled = True
             if order.status == 'PAID_REQUIRES_ADMIN':
@@ -278,6 +287,7 @@ async def sync_checkout(request, user, order_id):
     if not isinstance(qr, str) or not qr.startswith('data:image/png;base64,') or len(qr) > 300000:
         qr = None
     return {'order_id': order.id, 'tier_id': order.tier_id, 'tier_name': tier.name if tier else '',
+        'renewal_subscription_id': renewal_id, 'duration_days': duration,
         'merchant_name': 'Kividas 订阅', 'chain_id': order.chain_id, 'amount': order.amount,
         'address': order.address, 'qr_code_image': qr, 'status': order.status,
         'expires_at': order.expires_at, 'activated': order.activated and fulfilled, 'tx_hash': order.tx_hash,

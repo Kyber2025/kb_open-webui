@@ -31,6 +31,7 @@ class CommerceTransaction(Base):
     actor_id = Column(String, nullable=True)
     tier_id = Column(String, nullable=True)
     tier_name = Column(String, nullable=True)
+    renewal_subscription_id = Column(String, nullable=True)
     quantity = Column(Integer, nullable=False, default=1)
     duration_days = Column(Integer, nullable=True)
     unit_price = Column(Numeric(18, 6), nullable=True)

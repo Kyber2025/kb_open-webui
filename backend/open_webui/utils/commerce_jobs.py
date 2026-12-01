@@ -29,7 +29,8 @@ def daily_payload(rows, day):
         if row.source == 'manual' and start <= row.created_at < end:
             manual += row.quantity
         payment = row.payment or {}
-        if row.source not in counts or payment.get('status') != 'PAID':
+        channel = 'reseller' if row.source == 'reseller_renewal' else row.source
+        if channel not in counts or payment.get('status') != 'PAID':
             continue
         paid_at = iso_epoch(payment.get('paidAt'))
         if paid_at is None or not start <= paid_at < end:
@@ -37,8 +38,8 @@ def daily_payload(rows, day):
         paid = Decimal(str(payment['paidAmount']))
         if not paid.is_finite() or paid <= 0:
             continue
-        counts[row.source] += 1
-        amounts[row.source] += paid
+        counts[channel] += 1
+        amounts[channel] += paid
         if not row.fulfilled or row.status == 'PAID_REQUIRES_ADMIN':
             pending += 1
         if row.source == 'reseller' and row.fulfilled:
@@ -59,7 +60,7 @@ async def queue_notices(now=None, *, include_daily=True):
         # Also serializes first insertion of unique notice keys across app nodes.
         await db.execute(select(SubscriptionTier).where(SubscriptionTier.id == 'free').with_for_update())
         rows = (await db.execute(select(CommerceTransaction).where(
-            CommerceTransaction.source.in_(('subscription', 'reseller', 'manual')),
+            CommerceTransaction.source.in_(('subscription', 'reseller', 'reseller_renewal', 'manual')),
             or_(and_(CommerceTransaction.fulfilled.is_(False), or_(CommerceTransaction.paid_at.is_not(None),
                     CommerceTransaction.status.in_(('PAID', 'PAID_REQUIRES_ADMIN')))),
                 and_(CommerceTransaction.paid_at >= start, CommerceTransaction.paid_at < start+86400),
@@ -122,7 +123,7 @@ async def reconcile_once(request):
                 # Buyer-cancelled invoices are not polled; the signed payment report flags late money.
                 and_(SubscriptionOrder.status == 'CANCELLED', CommerceTransaction.paid_at.is_not(None))))
             .order_by(SubscriptionOrder.updated_at).limit(100))).scalars().all()
-        reseller = (await db.execute(select(CommerceTransaction).where(CommerceTransaction.source.in_(('reseller', 'b2b')),
+        reseller = (await db.execute(select(CommerceTransaction).where(CommerceTransaction.source.in_(('reseller', 'reseller_renewal', 'b2b')),
             CommerceTransaction.fulfilled.is_(False), CommerceTransaction.status != 'PAID_REQUIRES_ADMIN',
             or_(CommerceTransaction.status.in_(('CREATING', 'PENDING', 'EXPIRED_CHECKING', 'PAID')),
                 # Reseller-cancelled purchases are not polled; the signed payment report flags late money.

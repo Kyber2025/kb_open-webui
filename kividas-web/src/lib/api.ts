@@ -202,6 +202,8 @@ export const api = {
   paymentChains: () => request<{ id: string; name: string }[]>(`${sub}/chains`),
   checkout: (tierId?: string) => request<SubscriptionCheckout | null>(`${sub}/checkout${tierId ? `?tier_id=${encodeURIComponent(tierId)}` : ""}`),
   buySubscription: (tier_id: string, chain_id: string) => post<SubscriptionCheckout>(`${sub}/subscribe`, { tier_id, chain_id }),
+  renewSubscription: (tier_id: string, chain_id: string, subscription_id: string, expires_at: number) =>
+    post<SubscriptionCheckout>(`${sub}/renew`, { tier_id, chain_id, subscription_id, expires_at }),
   subscriptionOrder: (id: string) => request<SubscriptionCheckout>(`${sub}/order/${encodeURIComponent(id)}`),
   // Releases the stock hold of an unpaid order. `cancelled` is false when a payment won the race.
   cancelSubscriptionOrder: (id: string) => request<{ cancelled: boolean; order: SubscriptionCheckout }>(`${sub}/order/${encodeURIComponent(id)}`, { method: "DELETE" }),

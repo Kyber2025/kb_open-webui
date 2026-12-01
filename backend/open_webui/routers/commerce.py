@@ -55,7 +55,7 @@ class PurchaseForm(StrictForm):
 
 
 class Filters(BaseModel):
-    source: Literal['subscription', 'reseller', 'manual', 'payment'] | None = None
+    source: Literal['subscription', 'reseller', 'reseller_renewal', 'manual', 'payment'] | None = None
     tier_id: Literal['pro', 'ultra'] | None = None
     status: str | None = Field(default=None, max_length=40)
     chain_id: str | None = Field(default=None, max_length=12)
@@ -120,9 +120,9 @@ async def retry(request: Request, order_id: str, user=Depends(get_admin_user)):
 
 
 @router.get('/reseller/me')
-async def profile(request: Request, response: Response, user=Depends(get_verified_user)):
+async def profile(request: Request, response: Response, include_renewals: bool = False, user=Depends(get_verified_user)):
     response.headers['Cache-Control'] = 'no-store'
-    return await commerce.reseller_profile(request, user)
+    return await commerce.reseller_profile(request, user, include_renewals=include_renewals)
 
 
 @router.post('/reseller/purchases', dependencies=[Depends(write_guard)])
@@ -134,6 +134,22 @@ async def purchase(request: Request, form: PurchaseForm, user=Depends(get_verifi
 async def purchases(response: Response, filters: Filters = Depends(), user=Depends(get_verified_user)):
     response.headers['Cache-Control'] = 'no-store'
     return await reports.list_transactions(filters.model_dump(), owner=user.id)
+
+
+class RenewalForm(StrictForm):
+    subscription_id: str = Field(min_length=1, max_length=100)
+    expires_at: int = Field(gt=0)
+    tier_id: Literal['pro', 'ultra']
+    chain_id: str = Field(min_length=1, max_length=12)
+    request_id: str = Field(pattern=r'^[A-Za-z0-9_-]{16,80}$')
+
+
+@router.post('/reseller/renewals', dependencies=[Depends(write_guard)])
+async def renew_customer(request: Request, form: RenewalForm, user=Depends(get_verified_user)):
+    if not getattr(request.app.state.config, 'ENABLE_SUBSCRIPTIONS', True):
+        raise HTTPException(403, '订阅已停用')
+    return await commerce.create_purchase(request, user, form.tier_id, 1, form.chain_id, form.request_id,
+        renewal_id=form.subscription_id, expected_expiry=form.expires_at)
 
 
 @router.get('/reseller/purchases/export')
@@ -172,7 +188,7 @@ async def notify(request: Request):
         raise HTTPException(401, 'Invalid payment notification')
     async with get_async_db() as db:
         order = await db.get(CommerceTransaction, order_id)
-        if not order or order.source not in ('reseller', 'b2b'):
+        if not order or order.source not in ('reseller', 'reseller_renewal', 'b2b'):
             raise HTTPException(404, 'Order not found')
         user_id, source = order.user_id, order.source
     # Never trust callback amounts or PAID flags; query fresh signed evidence.

@@ -211,17 +211,82 @@ class CommerceTests(unittest.IsolatedAsyncioTestCase):
         await GiftCards.insert_many([dict(code='HISTORICAL',tier_id='pro',duration_days=30,batch_id='old-batch',created_by=self.admin.id)])
         tables=('reseller_account','reseller_price','commerce_transaction','commerce_hold','commerce_sync','commerce_notice')
         for name in reversed(tables):Base.metadata.tables[name].drop(engine)
-        path=Path(__file__).parents[1]/'open_webui/migrations/versions/f6a7b8c9d0e1_add_reseller_commerce.py'
-        spec=importlib.util.spec_from_file_location('commerce_migration',path)
-        migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
+        versions = Path(__file__).parents[1] / 'open_webui/migrations/versions'
         with engine.begin() as connection:
-            with Operations.context(MigrationContext.configure(connection)):migration.upgrade()
+            with Operations.context(MigrationContext.configure(connection)):
+                for filename in ('f6a7b8c9d0e1_add_reseller_commerce.py', 'f8c9d0e1f2a3_add_subscription_renewal_target.py'):
+                    spec = importlib.util.spec_from_file_location('commerce_migration', versions / filename)
+                    migration = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(migration)
+                    migration.upgrade()
         async with get_async_db() as db:
             row=await db.get(CommerceTransaction,'manual:old-batch')
             self.assertEqual((row.source,row.quantity,row.batch_id),('manual',1,'old-batch'))
             self.assertIsNone(row.amount)
             self.assertFalse(row.stock_backed)
             self.assertTrue(row.fulfilled)
+            self.assertIsNone(row.renewal_subscription_id)
+
+    async def test_customer_renewal_ownership_price_expiry_and_replay(self):
+        from open_webui.models.kyber_accounts import UserKyberAccount
+        from open_webui.models.subscriptions import UserSubscription
+        buyer = SimpleNamespace(id='ordinary', role='user')
+        async with get_async_db() as db:
+            db.add(UserKyberAccount(user_id=buyer.id, kyber_user_id='gw-customer', kyber_email='ordinary@test.invalid',
+                created_at=self.now, updated_at=self.now))
+            await db.commit()
+        issuance = await self.buy()
+        self.paid(issuance)
+        delivery = await commerce.sync_purchase(self.request, self.user.id, issuance['id'])
+        code = delivery['cards'][0]['code']
+        sub = await subscription.change_subscription(self.request, buyer.id, 'pro', operation_id='gift:'+code, gift_code=code)
+        async def profile(uid):
+            return (await commerce.reseller_profile(self.request, SimpleNamespace(id=uid), include_renewals=True))['renewals']
+        self.assertEqual(await profile('agent-two'), [])
+        self.assertEqual((await profile(self.user.id))[0]['code'], code)
+        # A same-tier payment made by the old checkout created a new row, but
+        # the current uninterrupted term still belongs to the originating code.
+        legacy = await payments.create_checkout(self.request, buyer, 'pro', '56')
+        self.orders[legacy['order_id']].update(status='PAID', paidAmount=legacy['amount'], finalStatus=True, txHash='legacy')
+        await payments.sync_checkout(self.request, buyer, legacy['order_id'])
+        legacy_target = (await profile(self.user.id))[0]
+        self.assertNotEqual(legacy_target['subscription_id'], sub.id)
+        self.assertEqual(legacy_target['code'], code)
+        async with get_async_db() as db:
+            sub = await db.get(UserSubscription, legacy_target['subscription_id'])
+        form = dict(tier_id='pro', chain_id='56', request_id='renew-test-customer-01',
+            subscription_id=sub.id, expires_at=sub.expires_at)
+        async def checkout(uid):
+            return await self.client.post('/api/v1/commerce/reseller/renewals', json=form, headers=self.headers(uid))
+        self.assertEqual((await checkout('agent-two')).status_code, 404)
+        await commerce.set_price(self.admin, self.user.id, 'pro', Decimal('7.5'))
+        response = await checkout(self.user.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        order = response.json()
+        self.assertEqual(Decimal(order['amount']), Decimal('7.5'))
+        self.assertEqual(order['id'], (await checkout(self.user.id)).json()['id'])
+        self.assertEqual((await profile(self.user.id))[0]['expires_at'], sub.expires_at)
+        self.paid(order)
+        # Both buyers may independently pay for the same active subscription.
+        personal = await payments.create_checkout(self.request, buyer, 'pro', '56',
+            renewal_id=sub.id, expected_expiry=sub.expires_at)
+        self.orders[personal['order_id']].update(status='PAID', paidAmount=personal['amount'], finalStatus=True, txHash='personal-paid')
+        results = await asyncio.gather(payments.sync_checkout(self.request, buyer, personal['order_id']),
+            *(commerce.sync_purchase(self.request, self.user.id, order['id']) for _ in range(4)))
+        self.assertTrue(results[0]['activated'])
+        self.assertTrue(all(row['fulfilled'] for row in results[1:]))
+        updated = (await profile(self.user.id))[0]
+        self.assertEqual(updated['subscription_id'], sub.id)
+        self.assertEqual(updated['expires_at'], sub.expires_at + 60 * 86400)
+        async with get_async_db() as db:
+            self.assertIsNone(await db.get(CommerceHold, order['id']))
+            self.assertEqual((await db.execute(select(func.count()).select_from(GiftCard))).scalar(), 1)
+            self.assertEqual(set((await db.execute(select(UserSubscription.user_id))).scalars()), {buyer.id})
+            (await db.get(UserSubscription, sub.id)).expires_at = self.now - 1
+            await db.commit()
+        self.assertEqual(await profile(self.user.id), [])
+        form['request_id'] = 'after-expiration-new'
+        self.assertEqual((await checkout(self.user.id)).status_code, 404)
 
     async def test_reseller_can_cancel_unpaid_purchase_and_buy_again_immediately(self):
         order=await self.buy(quantity=2)

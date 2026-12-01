@@ -1,6 +1,6 @@
 from open_webui.utils.subscription_models import sync_subscription_model_policy, load_model_catalog, models_for_tier
 from open_webui.utils.claude_allocation import change_subscription, cancel_reservation
-from open_webui.utils.subscription_payments import plans_with_capacity, latest_checkout, payment_notify
+from open_webui.utils.subscription_payments import create_checkout, plans_with_capacity, latest_checkout, payment_notify
 import logging
 import time
 from typing import Optional
@@ -48,6 +48,11 @@ router = APIRouter()
 class SubscribeForm(BaseModel):
     tier_id: str
     chain_id: str
+
+
+class RenewForm(SubscribeForm):
+    subscription_id: str = Field(min_length=1, max_length=100)
+    expires_at: int = Field(gt=0)
 
 
 class RedeemForm(BaseModel):
@@ -146,6 +151,15 @@ async def subscribe(request: Request, form_data: SubscribeForm, user=Depends(get
     if not getattr(request.app.state.config, 'ENABLE_SUBSCRIPTIONS', True):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Subscriptions are disabled')
     return await create_subscription_order(request, user, form_data.tier_id, form_data.chain_id)
+
+
+@router.post('/renew')
+async def renew(request: Request, form: RenewForm, user=Depends(get_verified_user)):
+    await require_direct_purchase(user)
+    if not getattr(request.app.state.config, 'ENABLE_SUBSCRIPTIONS', True):
+        raise HTTPException(403, '订阅已停用')
+    return await create_checkout(request, user, form.tier_id, form.chain_id,
+        renewal_id=form.subscription_id, expected_expiry=form.expires_at)
 
 
 @router.get('/order/{order_id}')

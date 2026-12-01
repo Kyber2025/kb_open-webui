@@ -45,6 +45,8 @@ export interface Tier {
 }
 export interface SubscriptionCheckout {
   order_id: string;
+  renewal_subscription_id?: string | null;
+  duration_days?: number | null;
   tier_id: string;
   tier_name: string;
   merchant_name: string;

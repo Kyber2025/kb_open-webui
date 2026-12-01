@@ -78,6 +78,37 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(abs(subs[0].expires_at-self.now-30*86400),15)
             self.assertEqual(len((await db.execute(select(SubscriptionChange))).scalars().all()),1)
 
+    async def test_renewal_fixes_duration_and_late_confirmation_keeps_original_expiry(self):
+        expiry = self.now + 60
+        async with get_async_db() as db:
+            db.add(UserSubscription(id='personal-renew', user_id=self.user.id, tier_id='pro', status='active',
+                started_at=self.now-86400, expires_at=expiry, created_at=self.now-86400, updated_at=self.now))
+            (await db.get(SubscriptionTier, 'pro')).duration_days = 7
+            await db.commit()
+        with self.assertRaises(HTTPException):
+            await payments.create_checkout(self.request, self.user, 'pro', '56', renewal_id='personal-renew', expected_expiry=expiry-1)
+        order = await payments.create_checkout(self.request, self.user, 'pro', '56', renewal_id='personal-renew', expected_expiry=expiry)
+        self.orders[order['order_id']].update(status='PAID', paidAmount=order['amount'], finalStatus=True, txHash='paid-renew')
+        with patch('time.time', return_value=self.now+120):
+            self.assertTrue((await payments.sync_checkout(self.request, self.user, order['order_id']))['activated'])
+        async with get_async_db() as db:
+            self.assertEqual((await db.get(UserSubscription,'personal-renew')).expires_at, expiry+30*86400)
+
+    async def test_replaced_subscription_keeps_paid_renewal_for_review(self):
+        expiry = self.now + 86400
+        async with get_async_db() as db:
+            db.add(UserSubscription(id='old-pro', user_id=self.user.id, tier_id='pro', status='active',
+                started_at=self.now, expires_at=expiry, created_at=self.now, updated_at=self.now))
+            await db.commit()
+        order = await payments.create_checkout(self.request,self.user,'pro','56',renewal_id='old-pro',expected_expiry=expiry)
+        await allocation.change_subscription(self.request,self.user.id,'free')
+        self.orders[order['order_id']].update(status='PAID', paidAmount=order['amount'], finalStatus=True, txHash='paid-after-cancel')
+        result = await payments.sync_checkout(self.request, self.user, order['order_id'])
+        self.assertEqual(result['status'], 'PAID_REQUIRES_ADMIN')
+        self.assertFalse(result['activated'])
+        async with get_async_db() as db:
+            self.assertEqual((await db.get(UserSubscription,'old-pro')).expires_at, expiry)
+
     async def test_issued_codes_update_stock_through_their_lifecycle(self):
         async def stock():
             return {p['id']: p for p in await payments.plans_with_capacity(self.request, self.user)}

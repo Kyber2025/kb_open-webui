@@ -6,7 +6,7 @@ import { commerceApi, type Transaction } from '../src/lib/commerce';
 import { ResellerPurchase, PurchaseOrder } from '../src/pages/ResellerPurchase';
 import { TransactionDetails, TransactionList } from '../src/pages/Transactions';
 vi.mock('../src/lib/commerce', async original => ({...await original<typeof import('../src/lib/commerce')>(),
-  commerceApi:{profile:vi.fn(),purchase:vi.fn(),transactions:vi.fn(),order:vi.fn(),cancel:vi.fn(),export:vi.fn(),sync:vi.fn(),retry:vi.fn()}}));
+  commerceApi:{profile:vi.fn(),renew:vi.fn(),purchase:vi.fn(),transactions:vi.fn(),order:vi.fn(),cancel:vi.fn(),export:vi.fn(),sync:vi.fn(),retry:vi.fn()}}));
 let root: Root, host: HTMLDivElement;
 const order: Transaction={id:'kvr-example_56',source:'reseller',tier_id:'pro',tier_name:'Max',quantity:2,
   amount:'15',duration_days:30,chain_id:'56',status:'PENDING',fulfilled:false,address:'server-owned-address',
@@ -63,6 +63,23 @@ it('marks manual issuance as no revenue and labels pooled collections correctly'
 const cancelButton=()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='取消订单');
 const resellerProfile={is_reseller:true,enabled:true,chains:[{id:'56',name:'BSC'}],short_code:'abc123XYZ_-9',invite_enabled:true,customers:3,
   prices:[{tier_id:'pro',name:'Max',duration_days:30,price:'7.5',default_price:'10',override_price:'7.5',retail_price:'120',remaining:3}]};
+it('opens a customer renewal checkout when new-code inventory is zero', async () => {
+  const customer = {subscription_id:'sub', email:'client@test.invalid', code:'REDEEMED', tier_id:'pro', expires_at:Math.floor(Date.now()/1000)+86400};
+  vi.mocked(commerceApi.profile).mockResolvedValue({...resellerProfile, prices:[{...resellerProfile.prices[0],remaining:0}],
+    renewals:[customer,{...customer,subscription_id:'ended',email:'expired@test.invalid',expires_at:1}]});
+  const paid = {...order, source:'reseller_renewal', fulfilled:true, status:'PAID', note:'续费用户 client@test.invalid'};
+  vi.mocked(commerceApi.renew).mockResolvedValue(paid);
+  vi.mocked(commerceApi.order).mockResolvedValue(paid);
+  await mount(<ResellerPurchase/>);
+  expect(host.textContent).toContain(customer.code);
+  expect(host.textContent).not.toContain('expired@test.invalid');
+  await click('续费 30 天');
+  expect(host.querySelector('dialog')?.textContent).toContain('7.5 USDT');
+  await click('生成 USDT');
+  expect(commerceApi.renew).toHaveBeenCalledWith(customer,'56',expect.any(String));
+  expect(host.querySelector('dialog')?.textContent).toContain('已为该用户续费 30 天');
+  expect(host.querySelector('dialog textarea')).toBeNull();
+});
 it('cancels an unpaid purchase only after an explicit confirmation',async()=>{
   const cancelled={...order,status:'CANCELLED'};
   vi.mocked(commerceApi.cancel).mockResolvedValue({cancelled:true,order:cancelled});

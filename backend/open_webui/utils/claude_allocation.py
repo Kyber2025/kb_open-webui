@@ -72,7 +72,8 @@ async def propagate(request, change_id, db=None):
 
 
 async def change_subscription(request, user_id, tier_id, *, operation_id=None, expires_at=None,
-                              duration_days=None, order_id=None, gift_code=None, revoke_order_id=None):
+                              duration_days=None, order_id=None, gift_code=None, revoke_order_id=None,
+                              reseller_order_id=None):
     """Grant/set/cancel atomically with an idempotency record; never silently succeed."""
     operation_id = operation_id or f'admin:{uuid.uuid4()}'
     enabled = await routing_enabled(request)
@@ -112,6 +113,7 @@ async def change_subscription(request, user_id, tier_id, *, operation_id=None, e
                     raise HTTPException(409, '兑换码档位发生变化，请重试')
                 duration_days = card.duration_days
             order = None
+            quote_row = None
             if order_id:
                 order = (await db.execute(select(SubscriptionOrder).where(SubscriptionOrder.id == order_id).with_for_update())).scalar_one_or_none()
                 if not order or order.user_id != user_id or order.tier_id != tier_id or order.status not in ('PAID', 'PAID_REQUIRES_ADMIN'):
@@ -125,16 +127,31 @@ async def change_subscription(request, user_id, tier_id, *, operation_id=None, e
                 quote_row = await db.get(CommerceTransaction, order.id)
                 if quote_row and quote_row.stock_backed and await db.get(CommerceHold, order.id) is None:
                     raise HTTPException(409, '付款已确认，但原预留已结束，订单待管理员处理')
+            if reseller_order_id:
+                from open_webui.models.commerce import CommerceTransaction, CommerceHold
+                quote_row = await db.get(CommerceTransaction, reseller_order_id)
+                if (not quote_row or quote_row.source != 'reseller_renewal' or
+                        quote_row.logical_order_id != operation_id or quote_row.tier_id != tier_id or
+                        not quote_row.renewal_subscription_id or quote_row.status not in ('PAID', 'PAID_REQUIRES_ADMIN') or
+                        await db.get(CommerceHold, reseller_order_id) is None):
+                    raise HTTPException(409, '代理续费订单状态已变更，请联系管理员')
+            renewal = None
+            if quote_row and quote_row.renewal_subscription_id:
+                renewal = await db.get(UserSubscription, quote_row.renewal_subscription_id)
+                if (not renewal or renewal.status != 'active' or renewal.user_id != user_id or
+                        renewal.tier_id != tier_id or any(s.id != renewal.id for s in active)):
+                    raise HTTPException(409, '付款已确认，原订阅已被更换或取消，请联系管理员')
+                duration_days = 30
             if tier_id != 'free':
                 if duration_days is not None:
-                    base = max([now] + [s.expires_at for s in active if s.tier_id == tier_id])
+                    base = renewal.expires_at if renewal else max([now] + [s.expires_at for s in active if s.tier_id == tier_id])
                     expires_at = base + int(duration_days) * 86400
                 if not expires_at or expires_at <= now:
-                    raise HTTPException(400, '订阅到期时间必须晚于当前时间')
+                    raise HTTPException(409 if renewal else 400, '订阅到期时间必须晚于当前时间')
                 if enabled:
                     from open_webui.utils.commerce_inventory import available_stock
                     if not gift_code and not any(s.tier_id == tier_id for s in active):
-                        if await available_stock(request, db, tier_id, exclude_order=order_id) < 1:
+                        if await available_stock(request, db, tier_id, exclude_order=order_id or reseller_order_id) < 1:
                             raise HTTPException(409, '当前套餐库存不足，订单待管理员处理')
                     await resource_call(request, 'reserve', dict(userId=link.kyber_user_id, tier=tier_id,
                         operationId=operation_id, expiresAt=now + 86400))
@@ -142,10 +159,15 @@ async def change_subscription(request, user_id, tier_id, *, operation_id=None, e
             else:
                 expires_at = None
             for sub in active:
+                if sub is renewal:
+                    continue
                 sub.status = 'cancelled' if tier_id == 'free' else 'expired'
                 sub.updated_at = now
-            target = None
-            if tier_id != 'free':
+            target = renewal
+            if renewal:
+                renewal.expires_at, renewal.updated_at = expires_at, now
+                renewal.order_id = order_id or reseller_order_id
+            elif tier_id != 'free':
                 target = UserSubscription(id=str(uuid.uuid4()), user_id=user_id, tier_id=tier_id,
                     status='active', started_at=now, expires_at=expires_at,
                     order_id=order_id or (f'gift:{gift_code}' if gift_code else operation_id), created_at=now, updated_at=now)
@@ -154,9 +176,9 @@ async def change_subscription(request, user_id, tier_id, *, operation_id=None, e
                 card.redeemed_by, card.redeemed_at, card.updated_at = user_id, now, now
             if order:
                 order.activated, order.updated_at = True, now
-            if order_id and tier_id != 'free':
+            if (order_id or reseller_order_id) and tier_id != 'free':
                 from open_webui.utils.commerce_inventory import release_hold
-                await release_hold(db, order_id)
+                await release_hold(db, order_id or reseller_order_id)
             latest = (await db.execute(select(func.max(SubscriptionChange.version)).where(SubscriptionChange.user_id == user_id))).scalar() or 0
             version = max(time.time_ns() // 1000, latest + 1)
             db.add(SubscriptionChange(id=operation_id, user_id=user_id, version=version, tier_id=tier_id,

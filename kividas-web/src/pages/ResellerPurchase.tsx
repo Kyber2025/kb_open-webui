@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { commerceApi, commerceDate, statuses, chains, cancellableStatuses, type Profile, type Transaction } from '../lib/commerce';
+import { commerceApi, commerceDate, statuses, chains, cancellableStatuses, type Profile, type RenewableCustomer, type Transaction } from '../lib/commerce';
 import { resellerInviteLink } from '../lib/reseller-invites';
 import { ErrorPanel, Loading, Modal, messageOf, useNotify } from '../components/UI';
 import { TransactionList } from './Transactions';
@@ -21,23 +21,78 @@ export function PurchaseOrder({initial,onClose}: {initial:Transaction;onClose:(l
     catch(e){keepError.current=true;setError(messageOf(e));}
     finally{setBusy(false);setConfirming(false);setPollKey(k=>k+1);}
   }
-  return <Modal title="代理采购订单" onClose={()=>onClose(order)} wide>
+  const renewal = order.source === 'reseller_renewal';
+  return <Modal title={renewal ? "代理续费订单" : "代理采购订单"} onClose={()=>onClose(order)} wide>
     {error&&<ErrorPanel error={error}/>}
-    <div className="commerce-notice">{order.fulfilled?`已发放 ${order.quantity} 个激活码。`:order.status==='PAID_REQUIRES_ADMIN'?'付款已确认，订单待管理员处理，请勿重复付款。':order.status==='CANCELLED'?'订单已取消，库存预留已释放。请勿再向原收款地址转账。':statuses[order.status]||order.status}</div>
+    {renewal && <p>{order.note?.split('\n')[0]}</p>}
+    <div className="commerce-notice">{order.fulfilled?(renewal?'已为该用户续费 30 天。':`已发放 ${order.quantity} 个激活码。`):order.status==='PAID_REQUIRES_ADMIN'?'付款已确认，订单待管理员处理，请勿重复付款。':order.status==='CANCELLED'?'订单已取消，库存预留已释放。请勿再向原收款地址转账。':statuses[order.status]||order.status}</div>
     <dl className="commerce-details"><dt>订单号</dt><dd>{order.id}</dd><dt>采购内容</dt><dd>{order.tier_name} × {order.quantity} · {order.duration_days} 天</dd><dt>应付金额</dt><dd><strong>{order.amount} USDT</strong></dd><dt>网络</dt><dd>{chains[order.chain_id||'']||order.chain_id}</dd><dt>付款截止</dt><dd>{commerceDate(order.expires_at)}（UTC+8）</dd></dl>
-    {canPay&&<><p className="commerce-notice">请在 15 分钟付款窗口内，使用指定网络支付准确金额。库存已为本订单预留；到期后请勿继续转账，系统会核对到账。</p>{typeof qr==='string'&&qr.startsWith('data:image/png;base64,')&&qr.length<300000&&<img className="commerce-qr" src={qr} alt="USDT 收款地址二维码"/>}<label>收款地址<input readOnly value={order.address||'生成中…'} onFocus={e=>e.currentTarget.select()}/></label></>}
-    {order.fulfilled&&<><h3>激活码</h3><textarea className="commerce-codes" readOnly value={(order.cards||[]).map(c=>c.code).join('\n')} onFocus={e=>e.currentTarget.select()}/><button className="btn" onClick={()=>{const content=(order.cards||[]).map(c=>`${c.code}\t${order.tier_name}\t${c.duration_days}天`).join('\n');const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`激活码-${order.id}.txt`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>导出激活码</button></>}
+    {canPay&&<><p className="commerce-notice">请在 15 分钟付款窗口内，使用指定网络支付准确金额。到期后请勿继续转账，系统会核对到账。</p>{typeof qr==='string'&&qr.startsWith('data:image/png;base64,')&&qr.length<300000&&<img className="commerce-qr" src={qr} alt="USDT 收款地址二维码"/>}<label>收款地址<input readOnly value={order.address||'生成中…'} onFocus={e=>e.currentTarget.select()}/></label></>}
+    {order.fulfilled&&!renewal&&<><h3>激活码</h3><textarea className="commerce-codes" readOnly value={(order.cards||[]).map(c=>c.code).join('\n')} onFocus={e=>e.currentTarget.select()}/><button className="btn" onClick={()=>{const content=(order.cards||[]).map(c=>`${c.code}\t${order.tier_name}\t${c.duration_days}天`).join('\n');const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`激活码-${order.id}.txt`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>导出激活码</button></>}
     <div className="commerce-order-actions"><button className="btn primary" disabled={busy} onClick={()=>{setBusy(true);void commerceApi.order(order.id).then(setOrder).catch(e=>setError(messageOf(e))).finally(()=>setBusy(false));}}>{busy&&!confirming?'查询中…':'刷新订单'}</button>
       {canCancel&&(confirming?<span className="commerce-cancel-confirm" role="group" aria-label="确认取消订单"><span>确认取消这笔订单？如已转账请不要取消。</span><button className="btn danger-solid" disabled={busy} onClick={()=>void cancel()}>{busy?'正在取消…':'确认取消'}</button><button className="btn" disabled={busy} onClick={()=>setConfirming(false)}>返回</button></span>
         :<button className="btn danger" disabled={busy} onClick={()=>setConfirming(true)}>取消订单</button>)}</div>
   </Modal>;
 }
 
+function CustomerRenewals({profile, onOrder}: {profile: Profile; onOrder: (order: Transaction) => void}) {
+  const [selected, setSelected] = useState<RenewableCustomer>();
+  const [chain, setChain] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const requestId = useRef('');
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const expiry = Math.min(...(profile.renewals ?? []).map(row => row.expires_at * 1000).filter(t => t > now));
+    if (!Number.isFinite(expiry)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, expiry - Date.now()), 86400000));
+    return () => clearTimeout(timer);
+  }, [profile.renewals, now]);
+  const customers = (profile.renewals ?? []).filter(row => row.expires_at * 1000 > now);
+  const priceFor = (tier: string) => profile.prices?.find(price => price.tier_id === tier);
+  function select(customer: RenewableCustomer) {
+    requestId.current = crypto.randomUUID();
+    setChain(profile.chains?.find(c => c.id === '56')?.id ?? profile.chains?.[0]?.id ?? '');
+    setError('');
+    setSelected(customer);
+  }
+  async function pay() {
+    if (!selected || busy || !chain) return;
+    setBusy(true);
+    setError('');
+    try {
+      const order = await commerceApi.renew(selected, chain, requestId.current);
+      setSelected(undefined);
+      onOrder(order);
+    } catch (e) { setError(messageOf(e)); }
+    finally { setBusy(false); }
+  }
+  return <section><h2>代理续费</h2>
+    {customers.length ? <div className="commerce-table-wrap"><table className="commerce-table">
+      <thead><tr><th>用户邮箱</th><th>已兑换激活码</th><th>套餐</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
+      <tbody>{customers.map(row => <tr key={row.subscription_id}>
+        <td>{row.email}</td><td>{row.code}</td><td>{priceFor(row.tier_id)?.name ?? row.tier_id}</td>
+        <td>{commerceDate(row.expires_at)}</td><td><button className="btn" disabled={!priceFor(row.tier_id)?.price}
+          onClick={() => select(row)}>续费 30 天</button></td>
+      </tr>)}</tbody></table></div> : <p className="muted">暂无已兑换您的激活码且仍在有效期内的用户。</p>}
+    {selected && <Modal title="代理续费" onClose={() => { if (!busy) setSelected(undefined); }}>
+      <dl className="commerce-details"><dt>续费用户</dt><dd>{selected.email}</dd>
+        <dt>当前套餐</dt><dd>{priceFor(selected.tier_id)?.name}</dd>
+        <dt>当前到期</dt><dd>{commerceDate(selected.expires_at)}</dd>
+        <dt>续费 30 天后</dt><dd>{commerceDate(selected.expires_at + 30 * 86400)}</dd>
+        <dt>应付金额</dt><dd>{priceFor(selected.tier_id)?.price} USDT</dd></dl>
+      <label>支付网络<select value={chain} disabled={busy} onChange={e => { setChain(e.target.value); requestId.current = crypto.randomUUID(); }}>
+        {profile.chains?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      {error && <ErrorPanel error={error}/>}
+      <button className="btn primary" disabled={busy || !chain || selected.expires_at * 1000 <= now}
+        onClick={() => void pay()}>{busy ? '正在创建…' : '生成 USDT 付款订单'}</button>
+    </Modal>}
+  </section>;
+}
+
 export function ResellerPurchase(){
   const [profile,setProfile]=useState<Profile>(),[error,setError]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[tier,setTier]=useState('pro'),[quantity,setQuantity]=useState(1),[chain,setChain]=useState(''),[order,setOrder]=useState<Transaction>(),[version,setVersion]=useState(0);
   const requestId=useRef(crypto.randomUUID()),notify=useNotify();
   // BSC is the default network when it is offered; an explicit choice made earlier is kept.
-  async function load(){const next=await commerceApi.profile();setProfile(next);setChain(c=>c||(next.chains?.some(x=>x.id==='56')?'56':next.chains?.[0]?.id)||'');}
+  async function load(){const next=await commerceApi.profile(true);setProfile(next);setChain(c=>c||(next.chains?.some(x=>x.id==='56')?'56':next.chains?.[0]?.id)||'');}
   useEffect(()=>{void load().catch(e=>setError(messageOf(e))).finally(()=>setLoading(false));},[]);
   const price=profile?.prices?.find(p=>p.tier_id===tier);
   function change(action:()=>void){requestId.current=crypto.randomUUID();action();}
@@ -58,6 +113,7 @@ export function ResellerPurchase(){
         <p className="muted">{price?.price?`代理单价 ${price.price} USDT`:'尚未配置代理价格'} · 剩余可购买 {price?.remaining??0}</p>
         <div className="commerce-purchase-total"><span>合计 <strong>{price?.price?(Number(price.price)*quantity).toLocaleString('en-US',{maximumFractionDigits:6,useGrouping:false}):'—'}</strong> USDT</span><button className="btn primary" disabled={busy||!price?.price||!chain||quantity<1||!Number.isInteger(quantity)||quantity>(price?.remaining??0)}>{busy?'创建订单中…':'创建采购订单'}</button></div>
       </form>}
+      {profile.enabled && <CustomerRenewals profile={profile} onOrder={setOrder}/>}
       <h2>我的购买明细</h2><TransactionList key={version} own onOrder={setOrder}/>
     </>}
     {order&&<PurchaseOrder initial={order} onClose={latest=>{

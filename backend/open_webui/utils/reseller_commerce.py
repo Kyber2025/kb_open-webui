@@ -3,12 +3,14 @@ import time
 import uuid
 from decimal import Decimal
 from fastapi import HTTPException
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, or_
+from sqlalchemy.orm import aliased
 from open_webui.internal.db import get_async_db
 from open_webui.models.users import User
 from open_webui.models.reseller_invites import ResellerInvite, ResellerCustomer
 from open_webui.models.commerce import ResellerAccount, ResellerPrice, CommerceTransaction, CommerceHold
-from open_webui.models.subscriptions import SubscriptionTier, GiftCards, GiftCard
+from open_webui.models.subscriptions import SubscriptionTier, GiftCards, GiftCard, UserSubscription
+from open_webui.models.subscription_changes import SubscriptionChange
 from open_webui.utils.commerce_inventory import lock_tier, hold_stock, available_stock, release_hold
 from open_webui.utils.subscription_payments import merchant_request, validate_order, VerifiedMerchantError, CANCELLABLE
 
@@ -85,7 +87,7 @@ async def set_price(admin, scope, tier_id, price):
     return {'success': True}
 
 
-async def reseller_profile(request, user):
+async def reseller_profile(request, user, *, include_renewals=False):
     async with get_async_db() as db:
         row = await db.get(ResellerAccount, user.id)
         if not row:
@@ -109,10 +111,38 @@ async def reseller_profile(request, user):
                 await db.commit()
         return {'is_reseller': True, 'enabled': enabled, 'name': name,
             'short_code': short_code, 'invite_enabled': invite_enabled, 'customers': customers, 'prices': prices,
-            'chains': request.app.state.config.SUBSCRIPTION_CHAINS or []}
+            'chains': request.app.state.config.SUBSCRIPTION_CHAINS or [],
+            'renewals': [dict(r) for r in (await db.execute(renewable_customers(user.id))).mappings()]
+                if enabled and include_renewals else []}
 
 
-async def create_purchase(request, user, tier_id, quantity, chain_id, request_id):
+def renewable_customers(reseller_id):
+    # Older paid renewals created a new subscription row. Follow that history
+    # only while each later grant extended a still-active plan of the same tier.
+    gift, later, previous = (aliased(SubscriptionChange) for _ in range(3))
+    previous_expiry = (select(previous.expires_at).where(previous.user_id == later.user_id,
+        previous.version < later.version).order_by(previous.version.desc()).limit(1).correlate(later).scalar_subquery())
+    interrupted = select(later.id).where(later.user_id == gift.user_id, later.version > gift.version,
+        or_(later.tier_id != gift.tier_id, ~(later.id.like('kvs-%') | later.id.like('kvr-%')),
+            (later.subscription_id != gift.subscription_id) & (previous_expiry <= later.created_at))
+        ).correlate(gift).exists()
+    gift_order = 'gift:' + GiftCard.code
+    continued = select(gift.id).where(gift.id == gift_order, gift.user_id == User.id,
+        ~interrupted).correlate(User, GiftCard).exists()
+    return (select(UserSubscription.id.label('subscription_id'), User.email, GiftCard.code,
+            UserSubscription.tier_id, UserSubscription.expires_at)
+        .select_from(UserSubscription).join(User, User.id == UserSubscription.user_id)
+        .join(GiftCard, GiftCard.redeemed_by == User.id)
+        .join(CommerceTransaction, CommerceTransaction.batch_id == GiftCard.batch_id)
+        .where(CommerceTransaction.source == 'reseller', CommerceTransaction.user_id == reseller_id,
+            CommerceTransaction.fulfilled.is_(True), GiftCard.tier_id == UserSubscription.tier_id,
+            or_(UserSubscription.order_id == gift_order,
+                (UserSubscription.order_id.like('kvs-%') | UserSubscription.order_id.like('kvr-%')) & continued),
+            UserSubscription.status == 'active', UserSubscription.expires_at > int(time.time()))
+        .order_by(UserSubscription.expires_at, User.email))
+
+
+async def create_purchase(request, user, tier_id, quantity, chain_id, request_id, *, renewal_id=None, expected_expiry=None):
     chains = {str(c['id']) for c in request.app.state.config.SUBSCRIPTION_CHAINS or []}
     if chain_id not in chains:
         raise HTTPException(400, '请选择支持的 USDT 网络')
@@ -126,14 +156,15 @@ async def create_purchase(request, user, tier_id, quantity, chain_id, request_id
         previous = (await db.execute(select(CommerceTransaction).where(
             CommerceTransaction.logical_order_id == logical))).scalar_one_or_none()
         if previous:
-            if (previous.user_id, previous.tier_id, previous.quantity, previous.chain_id) != (user.id, tier_id, quantity, chain_id):
+            saved = (previous.user_id, previous.tier_id, previous.quantity, previous.chain_id, previous.renewal_subscription_id)
+            if saved != (user.id, tier_id, quantity, chain_id, renewal_id):
                 raise HTTPException(409, '重复请求的购买参数不一致，请刷新后重试')
             order_id = previous.id
         else:
             now = int(time.time())
             # Database-backed limits work across both application nodes.
             recent = (await db.execute(select(func.count()).select_from(CommerceTransaction).where(
-                CommerceTransaction.user_id == user.id, CommerceTransaction.source == 'reseller',
+                CommerceTransaction.user_id == user.id, CommerceTransaction.source.in_(reseller_order_sources('reseller')),
                 CommerceTransaction.created_at > now-3600))).scalar()
             if recent >= 10:
                 raise HTTPException(429, '创建订单过于频繁，请稍后再试')
@@ -142,10 +173,19 @@ async def create_purchase(request, user, tier_id, quantity, chain_id, request_id
             if not price or price['price'] is None:
                 raise HTTPException(409, '此档位尚未配置代理价格，请联系管理员')
             unit = Decimal(price['price'])
+            target = None
+            if renewal_id:
+                target = (await db.execute(renewable_customers(user.id).where(
+                    UserSubscription.id == renewal_id, UserSubscription.tier_id == tier_id))).one_or_none()
+                if not target:
+                    raise HTTPException(404, '未找到可续费的客户订阅')
+                if target.expires_at != expected_expiry:
+                    raise HTTPException(409, '客户到期时间已变更，请刷新后确认')
             # Reserve before issuing an address; another invoice cannot replace it.
-            await hold_stock(request, db, order_id, user.id, tier_id, quantity, now+900)
-            db.add(CommerceTransaction(id=order_id, logical_order_id=logical, source='reseller', user_id=user.id,
-                tier_id=tier_id, tier_name=tier.name, quantity=quantity, duration_days=tier.duration_days,
+            await hold_stock(request, db, order_id, user.id, tier_id, 0 if target else quantity, now+900)
+            db.add(CommerceTransaction(id=order_id, logical_order_id=logical, source='reseller_renewal' if target else 'reseller', user_id=user.id,
+                tier_id=tier_id, tier_name=tier.name, quantity=quantity, duration_days=30 if target else tier.duration_days,
+                renewal_subscription_id=renewal_id, note=f'续费用户 {target.email}' if target else None,
                 unit_price=unit, amount=unit*quantity, chain_id=chain_id, status='CREATING', fulfilled=False, stock_backed=True,
                 expires_at=now+900, created_at=now, updated_at=now))
             await db.commit()
@@ -159,7 +199,7 @@ async def sync_purchase(request, user_id, order_id, *, source="reseller"):
     async with get_async_db() as db:
         order = (await db.execute(select(CommerceTransaction).where(CommerceTransaction.id == order_id)
             .with_for_update())).scalar_one_or_none()
-        if not order or order.source != source or order.user_id != user_id:
+        if not order or order.source not in reseller_order_sources(source) or order.user_id != user_id:
             raise HTTPException(404, '订单不存在')
         if not order.fulfilled:
             cancelled = order.status == 'CANCELLED'
@@ -190,6 +230,9 @@ async def sync_purchase(request, user_id, order_id, *, source="reseller"):
         order = (await db.execute(select(CommerceTransaction).where(CommerceTransaction.id == order_id)
             .with_for_update().execution_options(populate_existing=True))).scalar_one()
         if order.status in ('PAID', 'PAID_REQUIRES_ADMIN') and not order.fulfilled:
+            if order.source == 'reseller_renewal':
+                await db.commit()  # Grant takes the subscriber lock before the order lock.
+                return await settle_reseller_renewal(request, db, order)
             await lock_tier(db, order.tier_id)
             remaining = await available_stock(request, db, order.tier_id, exclude_order=order.id)
             hold = await db.get(CommerceHold, order.id)
@@ -208,8 +251,40 @@ async def sync_purchase(request, user_id, order_id, *, source="reseller"):
             await db.execute(delete(CommerceHold).where(CommerceHold.id == order.id))
             await db.commit()
         result = transaction_view(order)
-        result['cards'] = [c.model_dump() for c in await GiftCards.list_cards(batch_id=order.batch_id, db=db)] if order.fulfilled else []
+        result['cards'] = [c.model_dump() for c in await GiftCards.list_cards(batch_id=order.batch_id, db=db)] if order.fulfilled and order.batch_id else []
         return result
+
+
+def reseller_order_sources(source):
+    return ('reseller', 'reseller_renewal') if source == 'reseller' else (source,)
+
+
+async def settle_reseller_renewal(request, db, order):
+    from open_webui.utils.claude_allocation import change_subscription
+    from open_webui.utils.subscription import sync_user_rate_limits_to_kyber
+    from open_webui.utils.commerce_reports import transaction_view
+
+    target_user_id = await db.scalar(select(UserSubscription.user_id).where(UserSubscription.id == order.renewal_subscription_id))
+    await db.commit()
+    try:
+        if target_user_id is None:
+            raise HTTPException(409, '付款已确认，原订阅已移除，请联系管理员')
+        await change_subscription(request, target_user_id, order.tier_id,
+            operation_id=order.logical_order_id, reseller_order_id=order.id)
+        if getattr(request.app.state.config, 'ENABLE_KYBER_TOKEN_BILLING', False) and not await sync_user_rate_limits_to_kyber(request, target_user_id):
+            raise HTTPException(503, '订阅正在同步')
+        await db.refresh(order, with_for_update=True)
+        order.fulfilled, order.status = True, 'PAID'
+    except HTTPException as exc:
+        if exc.status_code not in (409, 503):
+            raise
+        # Another worker may already have completed fulfillment.
+        await db.refresh(order, with_for_update=True)
+        if not order.fulfilled:
+            order.status = 'PAID_REQUIRES_ADMIN' if exc.status_code == 409 else 'PAID'
+    order.updated_at = int(time.time())
+    await db.commit()
+    return transaction_view(order)
 
 
 async def cancel_purchase(request, user, order_id, *, source="reseller"):
@@ -229,7 +304,7 @@ async def cancel_purchase(request, user, order_id, *, source="reseller"):
             await db.execute(select(User).where(User.id == user.id).with_for_update())
         order = (await db.execute(select(CommerceTransaction).where(CommerceTransaction.id == order_id)
             .with_for_update())).scalar_one_or_none()
-        if not order or order.source != source or order.user_id != user.id:
+        if not order or order.source not in reseller_order_sources(source) or order.user_id != user.id:
             raise HTTPException(404, '订单不存在')
         if order.status != 'CANCELLED':
             if order.fulfilled or order.status not in CANCELLABLE:

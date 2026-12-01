@@ -5,7 +5,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { api } from '../src/lib/api';
 import { Checkout, Subscription } from '../src/components/Subscription';
 import type { SubscriptionCheckout, Tier } from '../src/lib/types';
-vi.mock('../src/lib/api', () => ({ api: { checkout: vi.fn(), paymentChains: vi.fn(), subscriptionOrder: vi.fn(), buySubscription: vi.fn(), cancelSubscriptionOrder: vi.fn(), subscription: vi.fn(), plans: vi.fn(), redeem: vi.fn() } }));
+vi.mock('../src/lib/api', () => ({ api: { checkout: vi.fn(), paymentChains: vi.fn(), subscriptionOrder: vi.fn(), buySubscription: vi.fn(), renewSubscription: vi.fn(), cancelSubscriptionOrder: vi.fn(), subscription: vi.fn(), plans: vi.fn(), redeem: vi.fn() } }));
 const old = { order_id: 'kvs-'+'a'.repeat(32)+'_56', tier_id: 'pro', tier_name: 'Max 5x', chain_id: '56', amount: '90', address: 'old-bsc', status: 'PENDING', expires_at: 1900000000, activated: false } as SubscriptionCheckout;
 const plan = { id: 'pro', name: 'Max 5x', price_usd: 120, duration_days: 30 } as Tier;
 let root: Root, host: HTMLDivElement;
@@ -54,6 +54,19 @@ it('keeps paid administrator handling visible and never offers another payment',
  expect(host.textContent).not.toContain('重新选择');
 });
 const cancelButton = () => [...host.querySelectorAll('button')].find(b => b.textContent === '取消订单');
+it('renews the displayed personal subscription from its original expiry', async () => {
+ const expires = Math.floor(Date.now()/1000) + 86400;
+ vi.mocked(api.subscription).mockResolvedValue({tier:plan, subscription:{id:'my-plan',tier_id:'pro',expires_at:expires}});
+ vi.mocked(api.plans).mockResolvedValue([{...plan,enabled:true,can_purchase:true,remaining:0}]);
+ vi.mocked(api.checkout).mockReset().mockResolvedValue(null);
+ vi.mocked(api.renewSubscription).mockResolvedValue(old);
+ await act(async () => root.render(<Subscription onClose={()=>{}} onChanged={async()=>{}}/>));
+ await click('续费 30 天');
+ expect(host.textContent).toContain(new Date((expires+30*86400)*1000).toLocaleString());
+ await click('生成 USDT');
+ expect(api.renewSubscription).toHaveBeenCalledWith('pro','56','my-plan',expires);
+ expect(api.buySubscription).not.toHaveBeenCalled();
+});
 it('cancels an unpaid order only after an explicit confirmation', async () => {
  vi.mocked(api.cancelSubscriptionOrder).mockResolvedValue({ cancelled: true, order: { ...old, status: 'CANCELLED' } });
  await mount();

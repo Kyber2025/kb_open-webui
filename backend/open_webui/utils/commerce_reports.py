@@ -121,7 +121,7 @@ async def sync_payment_reports(request):
 def transaction_query(filters, owner=None):
     query = select(CommerceTransaction)
     if owner:
-        query = query.where(CommerceTransaction.user_id == owner, CommerceTransaction.source == 'reseller')
+        query = query.where(CommerceTransaction.user_id == owner, CommerceTransaction.source.in_(('reseller', 'reseller_renewal')))
     for key in ('source', 'tier_id', 'status', 'chain_id', 'user_id'):
         if filters.get(key):
             query = query.where(getattr(CommerceTransaction, key) == filters[key])
