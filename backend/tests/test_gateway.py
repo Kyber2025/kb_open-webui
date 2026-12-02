@@ -158,6 +158,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_resource_download_selects_recipient_version_and_cannot_be_overridden(self):
         import tempfile
+        self.assertIn('kividas-gateway-setup-v1.2.zip', gateway.RESOURCE_FILES)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); (root/'gateway'/'reseller').mkdir(parents=True)
             for name in gateway.RESOURCE_FILES:
