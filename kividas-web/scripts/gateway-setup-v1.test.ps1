@@ -48,9 +48,10 @@ try {
    foreach ($field in @('disableEssentialTelemetry','disableNonessentialTelemetry','disableNonessentialServices','disableAutoUpdates','skipWebFetchPreflight')) {
     Assert-Native ($profile[$field] -eq $true) ('Privacy switch missing: '+$field)
    }
-   foreach ($field in @('modelCatalogEnabled','builtinBrowserEnabled','claudeInChromeEnabled','otlpTracesEnabled')) {
+   foreach ($field in @('modelCatalogEnabled','builtinBrowserEnabled','otlpTracesEnabled')) {
     Assert-Native ($profile[$field] -eq $false) ('Optional direct connection remains enabled: '+$field)
    }
+   Assert-Native (!$profile.Contains('claudeInChromeEnabled')) 'Unsupported hosted-only local key remains'
    Assert-Native ($profile.otlpEndpoint -ceq '' -and $profile.modelDiscoveryEnabled -eq $true) 'OTLP or gateway model discovery changed incorrectly'
   }
   $repeat=New-KiviPlan $paths $target $creds
@@ -76,7 +77,7 @@ try {
  $meta=Read-KiviJson (Read-KiviFile (Join-Path $paths.desktop '_meta.json')) 'meta'
  $profilePath=Join-Path $paths.desktop ($meta.appliedId+'.json')
  $profile=Read-KiviJson (Read-KiviFile $profilePath) 'profile'
- $profile.inferenceCustomHeaders['X-Kividas-Config-Version']='v1';$profile.disableAutoUpdates=$false
+ $profile.inferenceCustomHeaders['X-Kividas-Config-Version']='v1';$profile.disableAutoUpdates=$false;$profile.claudeInChromeEnabled=$false
  Write-KiviFile $profilePath (ConvertTo-KiviJson $profile)
  $settings=Read-KiviJson (Read-KiviFile $paths.cli) 'settings'
  $settings.env.ANTHROPIC_CUSTOM_HEADERS=$settings.env.ANTHROPIC_CUSTOM_HEADERS.Replace('v1.2','v1')

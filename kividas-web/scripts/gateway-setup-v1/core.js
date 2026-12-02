@@ -45,7 +45,9 @@ var Kivi = (function () {
         profile.modelCatalogEnabled=false;
         profile.skipWebFetchPreflight=true;
         profile.builtinBrowserEnabled=false;
-        profile.claudeInChromeEnabled=false;
+        // Hosted-control-plane only: Desktop ignores this local key and warns.
+        // Remove the value written by earlier V1.2 packages on a repeat run.
+        delete profile.claudeInChromeEnabled;
         profile.otlpEndpoint='';
         profile.otlpTracesEnabled=false;
         profile.otlpDesktopLogLevel='off';

@@ -22,7 +22,7 @@ export function GatewayResources({ configurationNote }: { configurationNote?: Re
     </button>; }
   return <div>
     <div className="gateway-resources">{gatewayResources.filter(r => !r.id.startsWith('usage-')).map(tile)}</div>
-    <p className="muted gateway-setup-note">V1.2 包含接入、用量 MCP、隐私增强和 Code 主对话 1 小时缓存。所有用户均需下载 V1.2 并运行“一键配置”；已配置用户沿用原 Key 和安装识别码即可重复配置，无需重新生成 Key。请先保存任务并退出 Claude，完成后重启并新建会话。原配置会备份，项目、历史记录和其他 MCP 保留。</p>
+    <p className="muted gateway-setup-note">V1.2 包含接入、用量 MCP、隐私增强和 Code 主对话 1 小时缓存。已配置用户可继续使用，无需降级或重新生成 Key。需要修复桌面配置警告或更新设置时，下载当前 V1.2，沿用原 Key 和安装识别码重复配置即可。请先保存任务并退出 Claude，完成后重启并新建会话。原配置会备份，项目、历史记录和其他 MCP 保留。</p>
     <p className="muted gateway-setup-note">隐私增强会关闭遥测、自动更新、官方模型目录和域名预检，并停用内置浏览器及部分在线预览。后续需要手动更新客户端。运行组件下载、用户启用的工具和第三方 MCP 仍可能联网；这些设置不能代替系统网络代理。</p>
     {configurationNote}
     <section className="gateway-usage-downloads" aria-label="用量悬浮球下载">

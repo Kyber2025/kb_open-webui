@@ -25,7 +25,7 @@ for(const target of ['desktop','cli','both']){
  const desktop={inferenceProvider:'gateway',inferenceGatewayBaseUrl:'https://ai.kividas.com/api',
   inferenceGatewayApiKey:key,inferenceCustomHeaders:{'X-Kividas-Device-ID':id,'X-Kividas-Config-Version':'v1'},modelDiscoveryEnabled:true,
   telemetry:{disableEssential:false,disableNonessential:false,disableNonessentialServices:false},
-  autoUpdate:{disabled:false},otlpEndpoint:'https://collector.invalid',builtinBrowserEnabled:true};
+  autoUpdate:{disabled:false},otlpEndpoint:'https://collector.invalid',builtinBrowserEnabled:true,claudeInChromeEnabled:false};
  const cli={env:{ANTHROPIC_BASE_URL:'https://ai.kividas.com/api',ANTHROPIC_AUTH_TOKEN:key,OTEL_RESOURCE_INCLUDE_HOST:'1',
   HTTPS_PROXY:'http://local-proxy',FORCE_AUTOUPDATE_PLUGINS:'1'},permissions:{ask:['WebFetch']},hooks:{Stop:[]}};
  const before={['/d/_meta.json']:JSON.stringify({appliedId:id,entries:[{id,name:'Kividas'}]}),
@@ -34,7 +34,8 @@ for(const target of ['desktop','cli','both']){
  K.commit(f,plan,'/upgrade-backup');
  const p=JSON.parse(f.files['/d/'+id+'.json']),c=JSON.parse(f.files[paths.cli]);
  for(const field of ['disableEssentialTelemetry','disableNonessentialTelemetry','disableNonessentialServices','disableAutoUpdates','skipWebFetchPreflight'])assert.equal(p[field],true,field);
- for(const field of ['modelCatalogEnabled','builtinBrowserEnabled','claudeInChromeEnabled','otlpTracesEnabled'])assert.equal(p[field],false,field);
+ for(const field of ['modelCatalogEnabled','builtinBrowserEnabled','otlpTracesEnabled'])assert.equal(p[field],false,field);
+ assert.equal(Object.hasOwn(p,'claudeInChromeEnabled'),false,'Remove the unsupported hosted-only local key');
  assert.equal(p.otlpEndpoint,'');assert.equal(p.autoUpdate.disabled,true);assert.equal(p.telemetry.disableNonessentialServices,true);
  assert.equal(p.modelDiscoveryEnabled,true);assert.equal(p.inferenceGatewayApiKey,key);assert.deepEqual(p.inferenceCustomHeaders,{'X-Kividas-Device-ID':id,'X-Kividas-Config-Version':'v1.2'});
  assert.equal(JSON.parse(f.files['/d/_meta.json']).entries.length,1);

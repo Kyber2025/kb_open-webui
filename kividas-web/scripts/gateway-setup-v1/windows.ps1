@@ -184,7 +184,8 @@ function Set-KiviDesktopPrivacy($Profile) {
     $Profile.modelCatalogEnabled=$false
     $Profile.skipWebFetchPreflight=$true
     $Profile.builtinBrowserEnabled=$false
-    $Profile.claudeInChromeEnabled=$false
+    # Hosted-control-plane only; clean up the value from earlier V1.2 packages.
+    [void]$Profile.Remove('claudeInChromeEnabled')
     $Profile.otlpEndpoint=''
     $Profile.otlpTracesEnabled=$false
     $Profile.otlpDesktopLogLevel='off'
