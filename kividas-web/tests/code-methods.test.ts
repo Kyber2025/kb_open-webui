@@ -6,16 +6,16 @@ import {
 } from "../src/lib/code-methods";
 
 describe("code page methods", () => {
-  it("lists SSH first and makes it the default", () => {
+  it("lists Gateway first and makes it the default", () => {
     expect(codeMethods.map((method) => method.id)).toEqual([
-      "ssh",
       "gateway",
+      "ssh",
     ]);
-    expect(defaultCodeMethod).toBe("ssh");
+    expect(defaultCodeMethod).toBe("gateway");
   });
-  it("falls back to SSH for a missing or unknown ?method value", () => {
+  it("falls back to Gateway for a missing or unknown ?method value", () => {
     for (const value of [null, undefined, "", "admin", "DESKTOP", 1, {}])
-      expect(parseCodeMethod(value)).toBe("ssh");
+      expect(parseCodeMethod(value)).toBe("gateway");
   });
   it("accepts each listed method", () => {
     for (const method of codeMethods)
