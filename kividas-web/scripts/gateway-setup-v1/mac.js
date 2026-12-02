@@ -77,7 +77,7 @@ function checkMcpKey(key){
 function setupMenu(){
     var alert=$.NSAlert.alloc.init;
     alert.messageText='配置 Claude';
-    alert.informativeText='KIVIDAS  ·  V1.1\n\n一次完成接入初始化、用量 MCP 和遥测设置。';
+    alert.informativeText='KIVIDAS  ·  V1.2\n\n一次完成接入、用量 MCP 和隐私设置。\n将停用自动更新、内置浏览器和部分在线预览。';
     alert.addButtonWithTitle('继续');alert.addButtonWithTitle('取消');
     var view=$.NSView.alloc.initWithFrame($.NSMakeRect(0,0,440,126));
     function label(text,y,size,color){
@@ -118,7 +118,7 @@ function run(args){
     paths.shellFiles=shellFiles(home);
     paths.officialCli=officialCli(home);
     var backups=home+'/Library/Application Support/KividasSetup/backups';
-    function dialog(s){return app.displayDialog(s,{withTitle:'Kividas 一键配置 · V1.1',buttons:['好'],defaultButton:'好'});}
+    function dialog(s){return app.displayDialog(s,{withTitle:'Kividas 一键配置 · V1.2',buttons:['好'],defaultButton:'好'});}
     function choose(items,prompt){var result=app.chooseFromList(items,{withTitle:'Kividas 一键配置',withPrompt:prompt,defaultItems:[items[0]],multipleSelectionsAllowed:false});if(result===false)throw Error('cancelled');return result[0];}
     function privacyUpdate(restore){
         if(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_CONFIG_DIR')) || ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_USER_DATA_DIR')))throw Error('检测到自定义配置目录，请联系服务方适配该位置。');
@@ -134,7 +134,7 @@ function run(args){
         var changed=Kivi.commit(fs,plan.changes,backup);
         var verify=Kivi.privacyPlan(fs,paths);
         if(verify.changes.length||verify.clients.join(',')!==plan.clients.join(','))throw Error('更新后配置又发生变化，请保留备份并联系服务方。');
-        return (changed?'隐私设置已更新并备份。':'隐私设置已经关闭，无需重复更新。')+'\n已核对：'+plan.clients.join('、')+(plan.skipped.length?'\n'+plan.skipped.join('\n'):'')+'\n\n请重新打开 Claude 和 CLI，新建会话后测试对话和工具调用。\n不需要重新登录、填写 Key 或安装识别码。\n本工具只验证本机配置；正常联网与工具调用需在新会话确认。\n如需撤销，运行同目录的“恢复Mac.sh”。';
+        return (changed?'隐私设置已更新并备份。':'隐私设置已经生效，无需重复更新。')+'\n已核对：'+plan.clients.join('、')+(plan.skipped.length?'\n'+plan.skipped.join('\n'):'')+'\n\n请重新打开 Claude 和 CLI，新建会话后测试对话和工具调用。\n不需要重新登录、填写 Key 或安装识别码。\n本工具只验证本机配置；正常联网与工具调用需在新会话确认。\n如需撤销，重新运行一键配置并选择“恢复上一次配置”。';
     }
     // Dedicated pilot launchers update existing files without opening dialogs,
     // inspecting credentials, contacting the gateway or creating an identity.
@@ -178,6 +178,6 @@ function run(args){
         var changed=Kivi.commit(fs,changes,backup);
         if(target==='mcp'){dialog((changed?'用量 MCP 已接入并自动备份。':'用量 MCP 已配置，无需重复写入。')+'\n身份来源：'+selectedSource+'\n\n请重新打开 Claude Code 会话，再说“查询我的 Kividas 用量”。原网关配置保持不变。');return;}
         var repaired=changes.some(function(x){return paths.shellFiles.indexOf(x.path)>=0;});
-        dialog((changed?'已完成接入初始化、用量 MCP 配置，并关闭遥测与错误上报。\n原配置已自动备份；项目文件、记忆和历史记录保留。':'配置已经一致，无需重复写入。')+(repaired?'\n已修复旧 Claude 命令入口，请打开新的终端窗口。':'')+'\n\n重新打开 Claude，并新建会话。桌面首次可能需要 Continue。桌面启动设置已配置，无需安装辅助程序。\n\nCLI 可用 /status 检查连接，再发送一条消息。\n需要撤销时，运行本工具并选择“恢复上一次配置”。');
+        dialog((changed?'已完成接入、用量 MCP 和隐私设置。自动更新、内置浏览器、部分在线预览及遥测已关闭。\n原配置已自动备份；项目文件、记忆和历史记录保留。':'配置已经一致，无需重复写入。')+(repaired?'\n已修复旧 Claude 命令入口，请打开新的终端窗口。':'')+'\n\n重新打开 Claude，并新建会话。桌面首次可能需要 Continue。桌面启动设置已配置，无需安装辅助程序。\n\nCLI 可用 /status 检查连接，再发送一条消息。\n需要撤销时，运行本工具并选择“恢复上一次配置”。');
     }catch(e){if(String(e).indexOf('cancelled')>=0||e.errorNumber===-128)return;dialog(String(e.message||e));}
 }

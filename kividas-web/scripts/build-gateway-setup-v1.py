@@ -3,8 +3,8 @@ import hashlib,re,shutil,zipfile,json
 
 root=Path(__file__).resolve().parent
 workspace=root.parent
-readme='''Kividas 一键配置 · V1.1（2026-11-23）
-初始化接入配置 · 用量 MCP · 关闭遥测 · 主对话 1 小时缓存
+readme='''Kividas 一键配置 · V1.2（2026-12-02）
+初始化接入配置 · 用量 MCP · 隐私增强 · 主对话 1 小时缓存
 
 开始使用
 1. 完整解压，保留同文件夹内全部文件。先保存任务，完全退出 Claude，并结束 CLI 会话。
@@ -12,6 +12,12 @@ readme='''Kividas 一键配置 · V1.1（2026-11-23）
 3. 默认选择“一键配置 · 桌面端与 CLI”，也可仅配置其中一个客户端。
 4. 读取原客户接入资料 TXT，或填写配套 Gateway API key 与安装识别码。
 5. 一次完成接入初始化、用量 MCP、遥测和主对话 1 小时缓存设置；重新打开客户端并新建会话。
+
+所有已接入用户都需重新配置
+本次统一升级到 V1.2，请重新下载并运行原“一键配置”入口，沿用原接入 Key 和安装识别码，无需生成新 Key。
+选择需要使用的客户端；同时使用桌面和 CLI 时请选择“两者”。正常的已有配置可以重复运行，会更新原 Kividas 配置，不建立重复配置或安装身份。
+配置完成后完全退出并重启客户端，再新建会话；旧版本配置会收到升级提示。
+项目、历史记录和其他 MCP 保留；配置会先备份，需要撤销时从菜单选择“恢复上一次配置”。恢复旧配置后需再次升级才能继续使用网关。
 
 菜单
 - 一键配置 · 桌面端与 CLI（默认）
@@ -23,10 +29,12 @@ readme='''Kividas 一键配置 · V1.1（2026-11-23）
 初始化会做什么
 - 先备份，再重建选定客户端的网关地址、认证和自定义请求头。
 - CLI 清理旧认证帮助程序、强制登录设置、旧 provider 选择和旧模型覆盖。
-- 自定义请求头重新建立，只保留本次接入所需的安装识别码及 v1 配置标识；这些内部请求头不会转发给上游。
+- 自定义请求头重新建立，只保留本次接入所需的安装识别码及 v1.2 配置标识；这些内部请求头不会转发给上游。
 - 安装识别码沿用原配套值，不随机生成或更换；不要在其他设备复用。
 - 配置远程 kividas-usage MCP，保留其他 MCP；旧的同名本地/远程用量配置会合并。
-- 关闭选定客户端的遥测和错误上报；CLI 同时关闭已启用的 OpenTelemetry 导出。
+- 关闭遥测、错误和 OpenTelemetry 导出（含主机 ID）。
+- 停止自动更新、官方模型目录、WebFetch 官方域名预检、官方插件市场自动添加/后台更新，以及官方账号 MCP 发现。
+- 桌面停用内置浏览器、Claude in Chrome、图标/Artifact/MCP 小组件联网预览；保留网关模型发现和本地已配置的 MCP。
 - 将 Code 主对话提示缓存设为 1 小时，修正强制 5 分钟的覆盖项；不设置子代理缓存时长，沿用客户端默认（通常 5 分钟）或用户已有设置。
 
 会保留什么
@@ -48,13 +56,19 @@ Windows 备份：%LOCALAPPDATA%\\KividasSetup\\backups\\
 CLI 使用 ~/.claude/settings.json；官方 Desktop 的 Code 会话也可能读取这份全局配置。
 本工具按选择配置 Kividas 接入，不提供官方账号与网关的完全隔离环境。
 需要两种模式共存时，请先确认配置作用域；恢复上一次配置不一定等于切回官方账号。
-桌面端启用 ToolSearch。共享 Code 配置写入 promptCacheTtl=1h 和 CLAUDE_CODE_PROMPT_CACHE_TTL=1h，并清除强制 5 分钟的覆盖效果；主对话由客户端生成 1 小时缓存请求，网关保持请求正文不变。子代理及后台任务不强制改为 1 小时。
+桌面端启用 ToolSearch。共享 Code 配置写入 promptCacheTtl=1h 和 CLAUDE_CODE_PROMPT_CACHE_TTL=1h，并清除强制 5 分钟的覆盖效果；主对话由客户端生成 1 小时缓存请求；隐私处理保留消息、工具、缓存设置和会话引用。子代理及后台任务不强制改为 1 小时。
 这些设置适用于支持上述选项的 Claude Code / Desktop Code；纯桌面聊天或其他 API 客户端不在此范围。项目或企业管理策略、自定义启动程序仍可能覆盖设置；若仍出现 5 分钟缓存，请保留脱敏用量记录联系服务方。
 1 小时缓存写入成本高于 5 分钟，但可减少长间隔后的重复写入；不保证每次都命中或总用量一定减少。
 Windows 配置失败时会显示失败步骤、目标位置和原因；自动恢复失败时会列出对应项目。已配置用户也需重新下载运行，再完全重启客户端并新建会话，旧会话不会因服务器发布自动更新。
 CLI 和桌面加入第一方地址兼容设置，这不会建立官方订阅登录，也不保证具备全部订阅功能。
 Mac 使用系统登录任务设置桌面启动环境，Windows 使用用户环境变量；恢复功能同时恢复此前启动环境和桌面模式。无需安装常驻辅助软件。
-关闭遥测不等于停止所有网络请求，也不移除正常推理正文中的工具说明、路径或已加载的指令文件。
+隐私设置的影响与边界
+自动更新关闭后需要手动安装新版；关闭官方模型目录后使用内置目录，新模型的说明或 effort 选项可能需要更新客户端。网关模型列表和排序保持不变。
+WebFetch 不再查询官方域名安全列表，仍保留已有工具权限规则；需要域名限制时通过 WebFetch(domain:...) 规则控制。
+内置浏览器和部分在线预览停用后不能使用对应功能。已安装的插件、其他 MCP 和工具可能自行联网，Git/终端命令也能访问网络。
+Code/VM 运行组件下载仍可能访问 downloads.claude.ai；完全限制直连需要离线组件及组织网络代理/出口控制。此工具不安装全局网络代理。
+模型请求中的提示、文件路径、工具输入输出仍是业务内容；不会全局替换其中的用户名、IP 或设备字段，以免破坏任务。
+这些配置不保证匿名或所有客户端版本均无直连；服务方仍能看到用户连接网关时的出口 IP，并执行认证、设备绑定和限流。
 初始化是配置维护，不是解除账号限制或保证不会封号的措施。
 
 服务与教程
@@ -62,7 +76,7 @@ Mac 使用系统登录任务设置桌面启动环境，Windows 使用用户环�
 教程：https://ai.kividas.com/api/mcp/usage/guide
 下载页面：https://chat.kividas.com/code
 '''
-mac='''Mac 启动说明 · V1.1
+mac='''Mac 启动说明 · V1.2
 
 1. 完整解压工具，打开“终端”。
 2. 输入 /bin/bash 和一个空格。
@@ -76,32 +90,34 @@ mac='''Mac 启动说明 · V1.1
 SHA256SUMS.txt 可核对文件完整性。
 '''
 results=[]
+code_files=['core.js','mac.js','windows.ps1','配置Mac.sh','配置Windows.cmd']
+package_files=code_files+['使用说明.txt','Mac启动说明.txt','SHA256SUMS.txt']
 for reseller in (False,True):
-    dest=workspace/'dist-setup'/('reseller' if reseller else 'direct')/'Kividas一键配置'
+    dest=workspace/'dist-setup'/'v1.2'/('reseller' if reseller else 'direct')/'Kividas一键配置'
     dest.mkdir(parents=True,exist_ok=True)
-    for name in ['core.js','mac.js','windows.ps1','配置Mac.sh','配置Windows.cmd']:
+    for name in code_files:
         shutil.copyfile(root/'gateway-setup-v1'/name,dest/name)
     (dest/'配置Mac.sh').chmod(0o755)
     for name,body in [('使用说明.txt',readme),('Mac启动说明.txt',mac)]:
         if reseller:body=body.replace('https://chat.kividas.com','https://proxy.kividas.com')
         (dest/name).write_bytes(('\ufeff'+body.replace('\n','\r\n')).encode())
-    sums=''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in sorted(dest.iterdir()) if p.name!='SHA256SUMS.txt')
+    sums=''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in sorted(dest/name for name in package_files if name!='SHA256SUMS.txt'))
     (dest/'SHA256SUMS.txt').write_text(sums)
-    out=workspace/'public/gateway'/('reseller' if reseller else '')/'kividas-gateway-setup-v1.1.zip'
+    out=workspace/'public/gateway'/('reseller' if reseller else '')/'kividas-gateway-setup-v1.2.zip'
     out.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
-        for p in sorted(dest.iterdir()):
+        for p in sorted(dest/name for name in package_files):
             data=p.read_bytes()
             assert not re.search(rb'sk-kiv-desktop-[A-Za-z0-9_-]{40,128}',data),'Credential-like literal in package'
-            entry=zipfile.ZipInfo('Kividas一键配置/'+p.name,(2026,11,23,12,0,0));entry.create_system=3
+            entry=zipfile.ZipInfo('Kividas一键配置/'+p.name,(2026,12,2,12,0,0));entry.create_system=3
             entry.external_attr=((0o100755 if p.suffix=='.sh' else 0o100644)<<16);entry.compress_type=zipfile.ZIP_DEFLATED
             archive.writestr(entry,data)
     with zipfile.ZipFile(out) as archive:
         assert archive.testzip() is None
-        assert len(archive.namelist())==8
+        assert set(archive.namelist())=={'Kividas一键配置/'+name for name in package_files}
         for line in sums.splitlines():
             digest,name=line.split('  ',1)
             assert hashlib.sha256(archive.read('Kividas一键配置/'+name)).hexdigest()==digest
     results.append({'file':str(out),'bytes':out.stat().st_size,'sha256':hashlib.sha256(out.read_bytes()).hexdigest()})
-(workspace/'dist-setup/v1-packages.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+(workspace/'dist-setup/v1.2-packages.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
 for item in results:print(json.dumps(item,ensure_ascii=False))

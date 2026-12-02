@@ -40,22 +40,47 @@ var Kivi = (function () {
     function desktopPrivacy(profile) {
         profile.disableNonessentialTelemetry=true;
         profile.disableEssentialTelemetry=true;
+        profile.disableNonessentialServices=true;
+        profile.disableAutoUpdates=true;
+        profile.modelCatalogEnabled=false;
+        profile.skipWebFetchPreflight=true;
+        profile.builtinBrowserEnabled=false;
+        profile.claudeInChromeEnabled=false;
+        profile.otlpEndpoint='';
+        profile.otlpTracesEnabled=false;
+        profile.otlpDesktopLogLevel='off';
         // Current Desktop also accepts nested settings. Keep an existing
         // nested representation consistent, without creating a second one.
         if(profile.telemetry!==undefined){
             object(profile.telemetry,'桌面隐私设置');
             profile.telemetry.disableNonessential=true;
             profile.telemetry.disableEssential=true;
+            profile.telemetry.disableNonessentialServices=true;
+        }
+        if(profile.autoUpdate!==undefined){
+            object(profile.autoUpdate,'桌面更新设置');
+            profile.autoUpdate.disabled=true;
         }
     }
-    function cliPrivacy(env) {
+    function cliPrivacy(env,settings) {
         env.DISABLE_TELEMETRY='1';
         env.DISABLE_ERROR_REPORTING='1';
         env.CLAUDE_CODE_ENABLE_TELEMETRY='0';
         env.OTEL_SDK_DISABLED='true';
+        env.OTEL_RESOURCE_INCLUDE_HOST='0';
+        env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1';
+        env.DISABLE_AUTOUPDATER='1';
+        env.DISABLE_GROWTHBOOK='1';
+        env.DISABLE_FEEDBACK_COMMAND='1';
+        env.CLAUDE_CODE_MODEL_CATALOG='off';
+        env.CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL='1';
+        env.FORCE_AUTOUPDATE_PLUGINS='0';
+        env.ENABLE_CLAUDEAI_MCP_SERVERS='false';
+        if(settings){settings.skipWebFetchPreflight=true;settings.feedbackSurveyRate=0;}
     }
     function mainCacheSettings(cli) {
         var env=cli.env===undefined?{}:object(cli.env,'Code env');
+        cliPrivacy(env,cli);
         cli.promptCacheTtl='1h';
         // Settings.env overrides inherited cache preferences before the client
         // generates the body. Keep all changes in the existing file backup.
@@ -102,12 +127,12 @@ var Kivi = (function () {
             }else skipped.push('Desktop：没有启用的网关配置');
         }
         var raw=fs.read(paths.cli);
-        if(raw===null)skipped.push('CLI：未找到现有配置');
+        if(raw===null&&clients.indexOf('Desktop')<0)skipped.push('CLI：未找到现有配置');
         else{
             var cli=parse(raw,'CLI settings.json');
             var env=cli.env===undefined?{}:object(cli.env,'CLI env');
-            if(gatewayUrl(env.ANTHROPIC_BASE_URL)){
-                cliPrivacy(env);cli.env=env;clients.push('CLI');
+            if(gatewayUrl(env.ANTHROPIC_BASE_URL)||clients.indexOf('Desktop')>=0){
+                cliPrivacy(env,cli);cli.env=env;clients.push(gatewayUrl(env.ANTHROPIC_BASE_URL)?'CLI':'Desktop Code');
                 var text=json(cli);if(raw!==text)changes.push({path:paths.cli,before:raw,after:text});
             }else skipped.push('CLI：当前配置未使用 Kividas 网关');
         }
@@ -198,7 +223,7 @@ var Kivi = (function () {
             if (!active && fs.read(paths.desktop+'/'+entry.id+'.json') !== null) fail('新配置 ID 发生冲突，请重试。');
             // The previous header set is backed up with the whole profile.
             // Rebuild it so another gateway's identifiers/auth do not persist.
-            var headers = {'X-Kividas-Device-ID':creds.id,'X-Kividas-Config-Version':'v1'};
+            var headers = {'X-Kividas-Device-ID':creds.id,'X-Kividas-Config-Version':'v1.2'};
             profile.inferenceProvider='gateway'; profile.inferenceCredentialKind='static';
             profile.inferenceGatewayBaseUrl=URL; profile.inferenceGatewayApiKey=creds.key;
             profile.inferenceGatewayAuthScheme='bearer'; profile.inferenceCustomHeaders=headers;
@@ -229,7 +254,7 @@ var Kivi = (function () {
             var env = initializeConnection(cli);
             env.ANTHROPIC_BASE_URL=URL; env.ANTHROPIC_AUTH_TOKEN=creds.key;
             env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL='1';
-            env.ANTHROPIC_CUSTOM_HEADERS='X-Kividas-Device-ID: '+creds.id+'\nX-Kividas-Config-Version: v1'; env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY='1';
+            env.ANTHROPIC_CUSTOM_HEADERS='X-Kividas-Device-ID: '+creds.id+'\nX-Kividas-Config-Version: v1.2'; env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY='1';
             cliPrivacy(env);
             mainCacheSettings(cli);
             var orderedEnv=Object.create(null);
