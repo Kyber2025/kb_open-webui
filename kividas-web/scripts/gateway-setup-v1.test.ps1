@@ -13,6 +13,24 @@ try {
  $tokens=$null;$errors=$null
  [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'gateway-setup-v1/windows.ps1'),[ref]$tokens,[ref]$errors)
  Assert-Native ($errors.Count -eq 0) 'PowerShell parse failure'
+ $importPath=Join-Path $root 'material.txt'
+ $keyField=[pscustomobject]@{Text=''}
+ $deviceField=[pscustomobject]@{Text=''}
+ $nextKey='sk-kiv-desktop-'+('B'*39)+'NEXT'
+ $nextId=[guid]::NewGuid().ToString()
+ foreach ($pair in @($creds,@{key=$nextKey;id=$nextId})) {
+  Write-KiviFile $importPath ("Gateway API key: "+$pair.key+[Environment]::NewLine+"Installation ID: "+$pair.id)
+  $suffix=Import-KiviCredentialFields $importPath $keyField $deviceField
+  Assert-Native ($keyField.Text -ceq $pair.key -and $deviceField.Text -ceq $pair.id) 'Selected TXT did not replace both fields'
+  Assert-Native ($suffix -ceq $pair.key.Substring($pair.key.Length-4)) 'Displayed suffix differs from selected key'
+ }
+ Write-KiviFile $importPath 'Gateway API key: incomplete'
+ foreach ($invalidPath in @($importPath,(Join-Path $root 'missing.txt'))) {
+  $keyField.Text=$nextKey; $deviceField.Text=$nextId
+  $rejected=$false
+  try { [void](Import-KiviCredentialFields $invalidPath $keyField $deviceField) } catch { $rejected=$true }
+  Assert-Native ($rejected -and !$keyField.Text -and !$deviceField.Text) 'Failed import retained previous credentials'
+ }
  foreach ($target in @('desktop','cli','both')) {
   $case=Join-Path $root $target
   $paths=@{desktop=(Join-Path $case 'desktop');cli=(Join-Path $case 'cli/settings.json');mcp=(Join-Path $case '.claude.json')}
@@ -142,7 +160,7 @@ try {
  $display=''
  try { [void](Read-KiviJson (Read-KiviFile $badPath) 'CLI settings.json') } catch { $display=Format-KiviProblem $_ }
  Assert-Native ($display.Contains('不是有效 JSON') -and $display.Contains('[已隐藏].json') -and !$display.Contains($creds.key)) 'JSON error with a sensitive path was not sanitized'
- @{passed=10;actualWindows=($env:OS -eq 'Windows_NT');startupEnvironmentTested=($env:OS -eq 'Windows_NT');scope='PowerShell configuration and desktop mode/environment write, idempotence, exact restore, failure diagnostics and credential redaction'} | ConvertTo-Json -Compress
+ @{passed=11;actualWindows=($env:OS -eq 'Windows_NT');startupEnvironmentTested=($env:OS -eq 'Windows_NT');scope='TXT credential replacement and rejected import, PowerShell configuration and desktop mode/environment write, idempotence, exact restore, failure diagnostics and credential redaction'} | ConvertTo-Json -Compress
 } finally {
  if ($env:OS -eq 'Windows_NT' -and (Read-KiviStartupEnv $flag) -cne $originalEnv) { Write-KiviStartupEnv $flag $originalEnv }
  if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

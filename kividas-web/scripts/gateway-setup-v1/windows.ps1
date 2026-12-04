@@ -74,6 +74,14 @@ function Read-KiviCredentialsText($Text) {
     if ($keys.Count -ne 1 -or $ids.Count -ne 1) { Stop-KiviError 'TXT 必须包含一套明确的 Gateway API key 和安装识别码（或“值（Value）”）。请使用后台下载的客户接入资料。' }
     return Test-KiviCredentials $keys[0] $ids[0]
 }
+function Import-KiviCredentialFields($Path,$KeyField,$DeviceField) {
+    $KeyField.Text=''; $DeviceField.Text=''
+    $raw=Read-KiviFile $Path
+    $script:KiviAction='校验接入资料格式'
+    $creds=Read-KiviCredentialsText $raw
+    $KeyField.Text=$creds.key; $DeviceField.Text=$creds.id
+    return $creds.key.Substring($creds.key.Length-4)
+}
 function Assert-KiviPath($Path) {
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
@@ -567,14 +575,14 @@ function Start-KiviSetup {
             Set-KiviStage '导入接入资料'
             $pick=New-Object Windows.Forms.OpenFileDialog; $pick.Filter='客户接入资料 (*.txt)|*.txt'
             if ($pick.ShowDialog() -eq 'OK') {
-                $raw=Read-KiviFile $pick.FileName
-                $script:KiviAction='校验接入资料格式'
-                $creds=Read-KiviCredentialsText $raw
-                $key.Text=$creds.key; $device.Text=$creds.id
-                $status.Text='接入资料已读取。点击开始，完成全部配置。'
+                $suffix=Import-KiviCredentialFields $pick.FileName $key $device
+                $status.Text="已导入 Key 尾号 ${suffix}。核对后点击开始配置。"
             }
         }
-        catch { [void][Windows.Forms.MessageBox]::Show((Format-KiviProblem $_),'无法读取资料') }
+        catch {
+            $status.Text='导入失败，请重新选择 TXT 或填写完整接入资料。'
+            [void][Windows.Forms.MessageBox]::Show((Format-KiviProblem $_),'无法读取资料')
+        }
     })
     $target.Add_SelectedIndexChanged({
         $restoring=$target.SelectedIndex -eq 3;$key.Enabled=!$restoring;$device.Enabled=!$restoring;$import.Enabled=!$restoring
