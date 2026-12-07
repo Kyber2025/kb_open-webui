@@ -4,7 +4,8 @@ const base = '/api/v1/commerce';
 const post = <T>(path: string, body?: unknown) => request<T>(base + path, { method: 'POST', body: JSON.stringify(body ?? {}) });
 export type Price = { tier_id: string; name: string; duration_days: number; default_price: string | null; override_price: string | null; price: string | null; retail_price: string; remaining?: number };
 export type Reseller = { user_id: string; invite_id: string; name: string; user_name: string; email: string; enabled: boolean; invite_enabled: boolean; short_code: string; customers: number; created_at: number; prices: Price[] };
-export type RenewableCustomer = { subscription_id: string; email: string; code: string; tier_id: string; expires_at: number };
+// `code` is null for an invited customer whose current plan did not start from one of the reseller's codes.
+export type RenewableCustomer = { subscription_id: string; email: string; code: string | null; tier_id: string; expires_at: number };
 export type Profile = { is_reseller: boolean; enabled?: boolean; name?: string; short_code?: string | null; invite_enabled?: boolean; customers?: number; renewals?: RenewableCustomer[]; prices?: Price[]; chains?: {id:string;name:string}[] };
 export type Transaction = { id: string; source: string; user_id?: string; actor_id?: string; buyer?: Pick<User,'id'|'name'|'email'>; actor?: Pick<User,'id'|'name'|'email'>;
   tier_id?: string; tier_name?: string; quantity: number; duration_days?: number; unit_price?: string; amount?: string; chain_id?: string;

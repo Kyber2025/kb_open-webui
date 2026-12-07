@@ -288,6 +288,79 @@ class CommerceTests(unittest.IsolatedAsyncioTestCase):
         form['request_id'] = 'after-expiration-new'
         self.assertEqual((await checkout(self.user.id)).status_code, 404)
 
+    async def test_invited_customer_is_renewable_however_the_plan_was_opened(self):
+        from open_webui.models.kyber_accounts import UserKyberAccount
+        from open_webui.models.subscriptions import UserSubscription
+        async with get_async_db() as db:
+            mine = (await db.get(ResellerAccount, self.user.id)).invite_id
+            theirs = (await db.get(ResellerAccount, 'agent-two')).invite_id
+            for uid, invite in (('ordinary', mine), ('legacy-plan', mine), ('elsewhere', theirs), ('direct-buyer', None)):
+                if uid != 'ordinary':
+                    db.add(User(id=uid, email=uid+'@test.invalid', name=uid, role='user',
+                        created_at=self.now, updated_at=self.now, last_active_at=self.now))
+                if invite:
+                    db.add(ResellerCustomer(user_id=uid, invite_id=invite, created_at=self.now))
+            db.add(UserKyberAccount(user_id='ordinary', kyber_user_id='gw-customer', kyber_email='ordinary@test.invalid',
+                created_at=self.now, updated_at=self.now))
+            # Never offered: a plan without a reseller price, another reseller's customer, nobody's customer.
+            for sid, uid, tier in (('legacy-max', 'legacy-plan', 'max'), ('other-agent', 'elsewhere', 'ultra'), ('direct', 'direct-buyer', 'ultra')):
+                db.add(UserSubscription(id=sid, user_id=uid, tier_id=tier, status='active', started_at=self.now,
+                    expires_at=self.now+86400, order_id='admin:'+sid, created_at=self.now, updated_at=self.now))
+            await db.commit()
+        # An administrator opened the plan: the customer never redeemed a code.
+        sub = await subscription.change_subscription(self.request, 'ordinary', 'ultra',
+            operation_id='admin:open-ordinary', duration_days=30)
+        async def renewals(uid):
+            return (await commerce.reseller_profile(self.request, SimpleNamespace(id=uid), include_renewals=True))['renewals']
+        self.assertEqual(await renewals(self.user.id), [dict(subscription_id=sub.id, email='ordinary@test.invalid',
+            code=None, tier_id='ultra', expires_at=sub.expires_at)])
+        self.assertEqual([row['subscription_id'] for row in await renewals('agent-two')], ['other-agent'])
+        form = dict(tier_id='ultra', chain_id='56', request_id='renew-invited-customer-1',
+            subscription_id=sub.id, expires_at=sub.expires_at)
+        async def checkout(uid):
+            return await self.client.post('/api/v1/commerce/reseller/renewals', json=form, headers=self.headers(uid))
+        self.assertEqual((await checkout('agent-two')).status_code, 404)
+        for foreign in ('legacy-max', 'direct'):
+            response = await self.client.post('/api/v1/commerce/reseller/renewals', headers=self.headers(self.user.id),
+                json={**form, 'subscription_id': foreign, 'expires_at': self.now+86400, 'request_id': 'renew-foreign-'+foreign})
+            self.assertEqual(response.status_code, 404, response.text)
+        response = await checkout(self.user.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        order = response.json()
+        self.assertEqual((order['source'], Decimal(order['amount']), order['note']),
+            ('reseller_renewal', Decimal('10'), '续费用户 ordinary@test.invalid'))
+        self.paid(order)
+        self.assertTrue((await commerce.sync_purchase(self.request, self.user.id, order['id']))['fulfilled'])
+        # The term now carries the reseller order instead of the administrator's grant; it stays renewable.
+        self.assertEqual([(row['subscription_id'], row['code'], row['expires_at']) for row in await renewals(self.user.id)],
+            [(sub.id, None, sub.expires_at + 30 * 86400)])
+        async with get_async_db() as db:
+            self.assertTrue((await db.get(UserSubscription, sub.id)).order_id.startswith('kvr-'))
+            self.assertEqual((await db.execute(select(func.count()).select_from(GiftCard))).scalar(), 0)
+        form.update(request_id='renew-invited-customer-2', expires_at=sub.expires_at + 30 * 86400)
+        again = (await checkout(self.user.id)).json()
+        self.paid(again)
+        self.assertTrue((await commerce.sync_purchase(self.request, self.user.id, again['id']))['fulfilled'])
+        # Redeeming a code the reseller bought gives a second ground, never a second row.
+        issuance = await self.buy(key='code-for-invited-customer', tier='ultra')
+        self.paid(issuance)
+        code = (await commerce.sync_purchase(self.request, self.user.id, issuance['id']))['cards'][0]['code']
+        redeemed = await subscription.change_subscription(self.request, 'ordinary', 'ultra', operation_id='gift:'+code, gift_code=code)
+        self.assertEqual([(row['subscription_id'], row['code'], row['expires_at']) for row in await renewals(self.user.id)],
+            [(redeemed.id, code, sub.expires_at + 90 * 86400)])
+        form.update(request_id='renew-invited-customer-3', subscription_id=redeemed.id, expires_at=redeemed.expires_at)
+        self.assertEqual((await checkout(self.user.id)).status_code, 200)
+        # A stopped reseller keeps the attribution but can neither list nor pay.
+        await commerce.set_reseller_enabled(self.user.id, False)
+        self.assertEqual(await renewals(self.user.id), [])
+        form['request_id'] = 'renew-invited-customer-4'
+        self.assertEqual((await checkout(self.user.id)).status_code, 403)
+        await commerce.set_reseller_enabled(self.user.id, True)
+        async with get_async_db() as db:
+            (await db.get(UserSubscription, redeemed.id)).expires_at = self.now - 1
+            await db.commit()
+        self.assertEqual(await renewals(self.user.id), [])
+
     async def test_reseller_can_cancel_unpaid_purchase_and_buy_again_immediately(self):
         order=await self.buy(quantity=2)
         with self.assertRaises(HTTPException):

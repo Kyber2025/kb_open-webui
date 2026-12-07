@@ -80,6 +80,28 @@ it('opens a customer renewal checkout when new-code inventory is zero', async ()
   expect(host.querySelector('dialog')?.textContent).toContain('已为该用户续费 30 天');
   expect(host.querySelector('dialog textarea')).toBeNull();
 });
+const renewalSection = () => [...host.querySelectorAll('section')].find(section => section.firstElementChild?.textContent === '代理续费')!;
+it('lists an invited customer whose plan was not opened with a code and renews them', async () => {
+  const invited = {subscription_id:'opened-by-admin', email:'invited@test.invalid', code:null, tier_id:'pro', expires_at:Math.floor(Date.now()/1000)+86400};
+  vi.mocked(commerceApi.profile).mockResolvedValue({...resellerProfile, renewals:[invited]});
+  const paid = {...order, source:'reseller_renewal', fulfilled:true, status:'PAID', note:'续费用户 invited@test.invalid'};
+  vi.mocked(commerceApi.renew).mockResolvedValue(paid);
+  vi.mocked(commerceApi.order).mockResolvedValue(paid);
+  await mount(<ResellerPurchase/>);
+  const cells = [...renewalSection().querySelectorAll('tbody td')].map(cell => cell.textContent);
+  expect(cells.slice(0, 3)).toEqual(['invited@test.invalid', '—', 'Max']);
+  await click('续费 30 天');
+  expect(host.querySelector('dialog')?.textContent).toContain('invited@test.invalid');
+  await click('生成 USDT');
+  expect(commerceApi.renew).toHaveBeenCalledWith(invited,'56',expect.any(String));
+  expect(host.querySelector('dialog')?.textContent).toContain('已为该用户续费 30 天');
+});
+it('says who appears in the renewal list while it is empty', async () => {
+  vi.mocked(commerceApi.profile).mockResolvedValue({...resellerProfile, renewals:[]});
+  await mount(<ResellerPurchase/>);
+  expect(renewalSection().querySelector('table')).toBeNull();
+  expect(renewalSection().textContent).toContain('通过您的邀请链接注册、或兑换了您激活码的用户');
+});
 it('cancels an unpaid purchase only after an explicit confirmation',async()=>{
   const cancelled={...order,status:'CANCELLED'};
   vi.mocked(commerceApi.cancel).mockResolvedValue({cancelled:true,order:cancelled});

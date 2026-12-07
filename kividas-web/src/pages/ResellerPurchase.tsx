@@ -69,10 +69,10 @@ function CustomerRenewals({profile, onOrder}: {profile: Profile; onOrder: (order
     {customers.length ? <div className="commerce-table-wrap"><table className="commerce-table">
       <thead><tr><th>用户邮箱</th><th>已兑换激活码</th><th>套餐</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
       <tbody>{customers.map(row => <tr key={row.subscription_id}>
-        <td>{row.email}</td><td>{row.code}</td><td>{priceFor(row.tier_id)?.name ?? row.tier_id}</td>
+        <td>{row.email}</td><td>{row.code ?? '—'}</td><td>{priceFor(row.tier_id)?.name ?? row.tier_id}</td>
         <td>{commerceDate(row.expires_at)}</td><td><button className="btn" disabled={!priceFor(row.tier_id)?.price}
           onClick={() => select(row)}>续费 30 天</button></td>
-      </tr>)}</tbody></table></div> : <p className="muted">暂无已兑换您的激活码且仍在有效期内的用户。</p>}
+      </tr>)}</tbody></table></div> : <p className="muted">暂无订阅仍在有效期内的客户。通过您的邀请链接注册、或兑换了您激活码的用户，订阅有效期内会显示在这里。</p>}
     {selected && <Modal title="代理续费" onClose={() => { if (!busy) setSelected(undefined); }}>
       <dl className="commerce-details"><dt>续费用户</dt><dd>{selected.email}</dd>
         <dt>当前套餐</dt><dd>{priceFor(selected.tier_id)?.name}</dd>

@@ -14,6 +14,9 @@ from open_webui.models.subscription_changes import SubscriptionChange
 from open_webui.utils.commerce_inventory import lock_tier, hold_stock, available_stock, release_hold
 from open_webui.utils.subscription_payments import merchant_request, validate_order, VerifiedMerchantError, CANCELLABLE
 
+# The only plans that carry a reseller price, and so the only ones a reseller can buy or extend.
+RESELLER_TIERS = ('pro', 'ultra')
+
 
 async def require_reseller(db, user_id, lock=False):
     query = select(ResellerAccount).where(ResellerAccount.user_id == user_id)
@@ -24,7 +27,7 @@ async def require_reseller(db, user_id, lock=False):
 
 
 async def reseller_prices(db, user_id=None):
-    tiers = (await db.execute(select(SubscriptionTier).where(SubscriptionTier.id.in_(('pro', 'ultra')),
+    tiers = (await db.execute(select(SubscriptionTier).where(SubscriptionTier.id.in_(RESELLER_TIERS),
         SubscriptionTier.enabled.is_(True)).order_by(SubscriptionTier.sort_order))).scalars().all()
     prices = {(p.scope, p.tier_id): p.price_usd for p in (await db.execute(select(ResellerPrice)
         .where(ResellerPrice.scope.in_(['default'] + ([user_id] if user_id else []))))).scalars()}
@@ -117,6 +120,13 @@ async def reseller_profile(request, user, *, include_renewals=False):
 
 
 def renewable_customers(reseller_id):
+    """Active subscriptions this reseller may pay to extend, one row per subscription.
+
+    Either ground is enough: the customer registered through the reseller's own
+    invitation (however the plan was opened, including by an administrator), or
+    the current term started from a code the reseller bought. `code` is that
+    code, and NULL for an invited customer whose term did not come from one.
+    """
     # Older paid renewals created a new subscription row. Follow that history
     # only while each later grant extended a still-active plan of the same tier.
     gift, later, previous = (aliased(SubscriptionChange) for _ in range(3))
@@ -127,18 +137,25 @@ def renewable_customers(reseller_id):
             (later.subscription_id != gift.subscription_id) & (previous_expiry <= later.created_at))
         ).correlate(gift).exists()
     gift_order = 'gift:' + GiftCard.code
-    continued = select(gift.id).where(gift.id == gift_order, gift.user_id == User.id,
-        ~interrupted).correlate(User, GiftCard).exists()
-    return (select(UserSubscription.id.label('subscription_id'), User.email, GiftCard.code,
+    continued = select(gift.id).where(gift.id == gift_order, gift.user_id == UserSubscription.user_id,
+        ~interrupted).correlate(UserSubscription, GiftCard).exists()
+    own_code = (select(GiftCard.code).join(CommerceTransaction, CommerceTransaction.batch_id == GiftCard.batch_id)
+        .where(GiftCard.redeemed_by == UserSubscription.user_id, GiftCard.tier_id == UserSubscription.tier_id,
+            CommerceTransaction.source == 'reseller', CommerceTransaction.user_id == reseller_id,
+            CommerceTransaction.fulfilled.is_(True),
+            or_(UserSubscription.order_id == gift_order,
+                (UserSubscription.order_id.like('kvs-%') | UserSubscription.order_id.like('kvr-%')) & continued))
+        .order_by(GiftCard.redeemed_at.desc(), GiftCard.code).limit(1).correlate(UserSubscription).scalar_subquery())
+    # Attribution is written by the server at registration and cannot be claimed by the reseller.
+    invited = (select(ResellerCustomer.user_id)
+        .join(ResellerAccount, ResellerAccount.invite_id == ResellerCustomer.invite_id)
+        .where(ResellerAccount.user_id == reseller_id, ResellerCustomer.user_id == UserSubscription.user_id)
+        .correlate(UserSubscription).exists())
+    return (select(UserSubscription.id.label('subscription_id'), User.email, own_code.label('code'),
             UserSubscription.tier_id, UserSubscription.expires_at)
         .select_from(UserSubscription).join(User, User.id == UserSubscription.user_id)
-        .join(GiftCard, GiftCard.redeemed_by == User.id)
-        .join(CommerceTransaction, CommerceTransaction.batch_id == GiftCard.batch_id)
-        .where(CommerceTransaction.source == 'reseller', CommerceTransaction.user_id == reseller_id,
-            CommerceTransaction.fulfilled.is_(True), GiftCard.tier_id == UserSubscription.tier_id,
-            or_(UserSubscription.order_id == gift_order,
-                (UserSubscription.order_id.like('kvs-%') | UserSubscription.order_id.like('kvr-%')) & continued),
-            UserSubscription.status == 'active', UserSubscription.expires_at > int(time.time()))
+        .where(UserSubscription.status == 'active', UserSubscription.expires_at > int(time.time()),
+            UserSubscription.tier_id.in_(RESELLER_TIERS), or_(own_code.is_not(None), invited))
         .order_by(UserSubscription.expires_at, User.email))
 
 
