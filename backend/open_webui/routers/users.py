@@ -33,6 +33,7 @@ from open_webui.models.knowledge import Knowledges
 from open_webui.models.models import Models
 from open_webui.models.tools import Tools
 from open_webui.socket.main import disconnect_user_sessions
+from open_webui.utils.account_removal import end_entitlements, forget_account
 from open_webui.utils.access_control import get_permissions, has_permission
 from open_webui.utils.auth import (
     get_admin_user,
@@ -736,7 +737,9 @@ async def ban_user_by_id(
 
 
 @router.delete('/{user_id}', response_model=bool)
-async def delete_user_by_id(user_id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)):
+async def delete_user_by_id(
+    request: Request, user_id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
+):
     # Prevent deletion of the primary admin user
     try:
         first_user = await Users.get_first_user(db=db)
@@ -755,6 +758,9 @@ async def delete_user_by_id(user_id: str, user=Depends(get_admin_user), db: Asyn
         )
 
     if user.id != user_id:
+        # The plan, its seat and its keys end first. If the account service cannot confirm, nothing is deleted.
+        await end_entitlements(request, user_id, user.id)
+        await forget_account(user_id)
         result = await Auths.delete_auth_by_id(user_id, db=db)
 
         if result:

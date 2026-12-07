@@ -406,7 +406,7 @@ export function Users({ sessionUser }: { sessionUser: User }) {
                               onClick={() =>
                                 setConfirm({
                                   title: "Delete user",
-                                  description: `Permanently delete ${u.email} and their account data? This cannot be undone.`,
+                                  description: `Permanently delete ${u.email} and their account data? Their subscription is cancelled and their desktop keys are revoked first. This cannot be undone.`,
                                   action: async () => {
                                     await usersApi.remove(u.id);
                                     setConfirm(null);
