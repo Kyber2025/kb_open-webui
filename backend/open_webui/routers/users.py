@@ -33,7 +33,7 @@ from open_webui.models.knowledge import Knowledges
 from open_webui.models.models import Models
 from open_webui.models.tools import Tools
 from open_webui.socket.main import disconnect_user_sessions
-from open_webui.utils.account_removal import end_entitlements, forget_account
+from open_webui.utils.account_removal import end_entitlements, forget_account, remove_content
 from open_webui.utils.access_control import get_permissions, has_permission
 from open_webui.utils.auth import (
     get_admin_user,
@@ -760,6 +760,7 @@ async def delete_user_by_id(
     if user.id != user_id:
         # The plan, its seat and its keys end first. If the account service cannot confirm, nothing is deleted.
         await end_entitlements(request, user_id, user.id)
+        await remove_content(user_id)
         await forget_account(user_id)
         result = await Auths.delete_auth_by_id(user_id, db=db)
 
