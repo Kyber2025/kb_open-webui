@@ -724,6 +724,10 @@ async def lifespan(app: FastAPI):
     from open_webui.utils.commerce_jobs import commerce_reconcile_loop, commerce_reporting_loop
     asyncio.create_task(commerce_reconcile_loop(app))
     asyncio.create_task(commerce_reporting_loop(app))
+    # A deleted file's copy on the node that did not serve the delete is nobody else's to remove.
+    from open_webui.utils.upload_copies import orphaned_copy_sweep_loop
+
+    asyncio.create_task(orphaned_copy_sweep_loop())
 
     if app.state.config.ENABLE_BASE_MODELS_CACHE:
         try:
