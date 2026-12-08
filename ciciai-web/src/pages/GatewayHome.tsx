@@ -6,6 +6,7 @@ import { consoleText, type ConsoleLanguage } from '../lib/console-language';
 import { gatewayApi, type GatewayState } from '../lib/gateway';
 import { ErrorPanel, messageOf } from '../components/UI';
 import { GatewayResources } from '../components/GatewayResources';
+import { GatewayShowcase } from '../components/GatewayShowcase';
 import { PlanUsagePanel } from '../components/PlanUsagePanel';
 
 import { planDisplayName } from '../lib/plan-name';
@@ -117,6 +118,7 @@ export function GatewayHome({ signedIn, onKeys, onUsage, language = 'en' }: { si
         </ol>
       </section>
     </div>
+    <GatewayShowcase language={language}/>
     <footer className="console-footer"><span>ciciai.ai</span><button onClick={onUsage}><Activity size={15}/> {t.viewUsage}</button></footer>
   </div>;
 }
