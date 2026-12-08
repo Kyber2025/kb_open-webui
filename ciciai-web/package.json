@@ -1,0 +1,34 @@
+{
+  "name": "ciciai-console",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "demo": "KIVIDAS_DEMO=1 vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --max-old-space-size=1024 ./node_modules/vitest/vitest.mjs run",
+    "test:runtime-safety": "node --test scripts/test-vitest-safety.mjs"
+  },
+  "dependencies": {
+    "dompurify": "3.4.15",
+    "lucide-react": "0.454.0",
+    "marked": "15.0.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.26.2",
+    "socket.io-client": "4.8.1",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.9.0",
+    "@types/react": "18.3.11",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.2",
+    "jsdom": "^26.1.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.21",
+    "vitest": "2.1.9"
+  }
+}
