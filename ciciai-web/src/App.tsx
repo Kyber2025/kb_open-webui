@@ -13,6 +13,8 @@ import { Gateway } from './components/Gateway';
 import { UsageSettings } from './components/UsageSettings';
 import { Subscription } from './components/Subscription';
 import { GatewayHome } from './pages/GatewayHome';
+import { PlatformHome, MacMiniPage } from './pages/PlatformHome';
+import './pages/platform.css';
 
 const Admin = lazy(() => import('./pages/Admin').then(m=>({default:m.Admin})));
 const Reseller = lazy(() => import('./pages/ResellerPurchase').then(m=>({default:m.ResellerPurchase})));
@@ -43,7 +45,7 @@ export default function App() {
       }
       if(!active)return;
       setUser(current);
-      setLogin(!current && (authEntry || location.pathname!=='/'));
+      setLogin(!current && (authEntry || !['/','/gateway-mode','/mac-mini'].includes(location.pathname.replace(/\/$/, '') || '/')));
       if(current && authEntry)navigate('/',{replace:true});
     }
     void initialize().catch(e=>{if(active)setError(messageOf(e));}).finally(()=>{if(active)setLoading(false);});
@@ -75,7 +77,7 @@ function ConsoleShell({user,demo,loading,error,retry,signIn,onLogout,language,se
   const t=consoleText[language];
   const otherLanguage=language==='en'?'zh-CN':'en';
   const switchLabel=otherLanguage==='en'?'Switch to English':'切换为中文';
-  const gatewayPage=location.pathname==='/';
+  const gatewayPage=['/','/gateway-mode','/mac-mini'].includes(location.pathname);
   const approved=!!user && ['user','admin'].includes(user.role);
   const admin=isSuperAdmin(user);
   const roleLabel=admin?t.admin:partner?t.reseller:partner===false?t.member:!approved?t.pending:t.account;
@@ -94,8 +96,9 @@ function ConsoleShell({user,demo,loading,error,retry,signIn,onLogout,language,se
     window.scrollTo(0,0);
   },[location.pathname]);
   useEffect(()=>{
-    const title=location.pathname.startsWith('/admin')?'管理员面板':location.pathname==='/reseller'?'代理管理':location.pathname==='/subscription'?'我的订阅':t.setup;
+    const title=location.pathname.startsWith('/admin')?'管理员面板':location.pathname==='/reseller'?'代理管理':location.pathname==='/subscription'?'我的订阅':location.pathname==='/mac-mini'?(language==='en'?'Mac mini services':'Mac mini 服务'):location.pathname==='/gateway-mode'?t.setup:(language==='en'?'AI, ready for your next idea':'让 AI，成为你的创造力');
     document.title=title+' · ciciai.ai';
+    document.documentElement.lang=language;
   },[location.pathname,t.setup]);
   useEffect(()=>{
     if(!menu)return;
@@ -112,7 +115,12 @@ function ConsoleShell({user,demo,loading,error,retry,signIn,onLogout,language,se
   const changed=async()=>{window.dispatchEvent(new Event('subscription-updated'));};
   return <div className="cici-shell">
     <header className="global-header" lang={language}><div className="header-inner">
-      <Link className="cici-brand" to="/" aria-label={t.home}>ciciai<span>.ai</span></Link>
+      <Link className="cici-brand" to="/" aria-label={t.home}>CICIAI</Link>
+      <nav className="platform-nav" aria-label={language==='en'?'Main navigation':'主导航'}>
+        <NavLink to="/" end>{language==='en'?'Home':'首页'}</NavLink>
+        <NavLink to="/gateway-mode">{language==='en'?'Gateway':'网关模式'}</NavLink>
+        <NavLink to="/mac-mini">Mac mini</NavLink>
+      </nav>
       <div className="header-right">{demo && <span className="preview-label" title={t.preview}><FlaskConical size={14} aria-hidden="true"/><span>{t.preview}</span></span>}
         <button type="button" className="language-toggle" lang={otherLanguage} aria-label={switchLabel} title={switchLabel} onClick={()=>selectLanguage(otherLanguage)}>
           <Languages size={16} aria-hidden="true"/>{otherLanguage==='en'?'English':'中文'}
@@ -136,7 +144,9 @@ function ConsoleShell({user,demo,loading,error,retry,signIn,onLogout,language,se
         <Suspense fallback={<Loading text={gatewayPage?t.loading:'正在打开页面…'}/>}>
           {partnerError && <ErrorPanel retryLabel={gatewayPage?t.retry:undefined} error={(gatewayPage?t.resellerError:'代理权限读取失败：')+partnerError} retry={()=>setRevision(n=>n+1)}/>}
           <Routes>
-            <Route path="/" element={<GatewayHome language={language} signedIn={approved} onKeys={()=>approved?setDialog('keys'):signIn()} onUsage={()=>approved?setDialog('usage'):signIn()}/>}/>
+            <Route path="/" element={<PlatformHome language={language}/>}/>
+            <Route path="/gateway-mode" element={<GatewayHome language={language} signedIn={approved} onKeys={()=>approved?setDialog('keys'):signIn()} onUsage={()=>approved?setDialog('usage'):signIn()}/>}/>
+            <Route path="/mac-mini" element={<MacMiniPage language={language}/>}/>
             <Route path="/subscription" element={approved?<Subscription page onClose={()=>navigate('/')} onChanged={changed}/>:accountPrompt}/>
             <Route path="/admin/*" element={!user?accountPrompt:admin?<Admin user={user}/>:<Navigate to="/" replace/>}/>
             <Route path="/reseller" element={!user?accountPrompt:admin?<Navigate to="/" replace/>:partner===null?(partnerError?null:<Loading text="正在读取代理权限…"/>):partner?<Reseller/>:<Navigate to="/" replace/>}/>
