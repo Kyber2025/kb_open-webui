@@ -79,7 +79,7 @@ const galleryLabels = {
 
 function MiniGallery({language}:{language:ConsoleLanguage}) {
   const [index,setIndex]=useState(2);
-  const images=Array.from({length:7},(_,i)=>`/mac-mini/mac-mini-gallery-${i+1}.png`);
+  const images=Array.from({length:7},(_,i)=>`/images/mac-mini/mac-mini-gallery-${i+1}.png`);
   const labels=galleryLabels[language];
   return <div className="mini-gallery" role="region" aria-label={language==='en'?'Mac mini product gallery':'Mac mini 产品图库'}>
     <div className="mini-gallery-stage">
@@ -123,7 +123,7 @@ export function PlatformHome({language}:{language:ConsoleLanguage}) {
         <article className="solution-card mini-solution">
           <div className="solution-top"><span className="solution-icon"><Monitor size={24}/></span><span className="mini-plan-note">{t.miniNote}</span></div>
           <div className="solution-copy"><span className="solution-overline">YOUR DEDICATED WORKSPACE</span><h3>Mac mini</h3><h4>{t.miniIntro}</h4><p>{t.miniDescription}</p></div>
-          <div className="mini-product-image"><img src="/mac-mini/mac-mini-gallery-3.png" alt="Apple Mac mini 俯视图" width={728} height={666} loading="lazy"/></div>
+          <div className="mini-product-image"><img src="/images/mac-mini/mac-mini-gallery-3.png" alt="Apple Mac mini 俯视图" width={728} height={666} loading="lazy"/></div>
           <ul className="solution-features">{t.miniFeatures.map(f=><li key={f}><Check size={15}/>{f}</li>)}</ul>
           <Link to="/mac-mini" className="platform-button mini-button">{t.miniAction}</Link>
         </article>
