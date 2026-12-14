@@ -23,6 +23,20 @@ it('opens the management subtab with real loading/error states and navigable rul
   await mount(<RiskManagement/>);expect(host.textContent).toContain('防护已启用');expect(host.textContent).toContain('暂无符合条件');
   await click('规则设置');expect(host.textContent).toContain('修改原因');await click('用户处理');expect(host.textContent).toContain('新增用户处理');
 });
+it('shows per-term sources in event details and distinguishes missing records from unknown positions',async()=>{
+  vi.mocked(riskApi.events).mockResolvedValue({items:[{
+    id:'event',action:'blocked',reason:'命中规则',createdAt:'2026-12-14T03:29:01Z',details:{matches:[
+      {id:'multi',name:'多处命中',action:'block',terms:['keyword:抖音','second'],termSources:[['system','tool_result'],['history_user']]},
+      {id:'old',name:'旧记录',action:'block',terms:['older']},
+      {id:'unknown',name:'未知字段',action:'block',terms:['other'],termSources:[['PRIVATE_FIELD']]},
+    ]},
+  }],total:1,page:1,pageSize:30});
+  await mount(<RiskManagement/>);await click('查看');
+  const labels=[...host.querySelectorAll('.risk-match code')].map(el=>el.nextElementSibling?.textContent);
+  expect(labels).toEqual(['命中位置 · 系统提示词、工具返回结果','命中位置 · 历史用户消息','命中位置 · 未记录来源','命中位置 · 来源未识别']);
+  expect(host.textContent).not.toContain('PRIVATE_FIELD');
+  expect(host.textContent).toContain('不能据此认定用户主动提问');
+});
 it('keeps rule edits local until a reason and confirmation, and preserves optimistic version',async()=>{
   const reload=vi.fn().mockResolvedValue(undefined);vi.mocked(riskApi.savePolicy).mockResolvedValue({ok:true,version:4});
   await mount(<RiskRules initial={policy} reload={reload}/>);
