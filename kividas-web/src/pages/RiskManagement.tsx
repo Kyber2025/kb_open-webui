@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { Confirm, ErrorPanel, Loading, Modal, messageOf, useNotify } from '../components/UI';
-import { riskApi, riskActions, riskDate, overrideModes, type RiskEvent, type RiskMatch, type RiskOverride, type RiskPage, type RiskPolicy, type RiskPolicyState, type RiskRule } from '../lib/request-risk';
+import { riskApi, riskActions, riskDate, riskSourceLabel, overrideModes, type RiskEvent, type RiskMatch, type RiskOverride, type RiskPage, type RiskPolicy, type RiskPolicyState, type RiskRule } from '../lib/request-risk';
 import './request-risk.css';
 
 export function RiskManagement() {
@@ -32,12 +32,18 @@ export function RiskEvents() {
   useEffect(()=>{let cancelled=false;setBusy(true);setError('');riskApi.events(page,filter,action).then(v=>{if(!cancelled)setData(v);}).catch(e=>{if(!cancelled)setError(messageOf(e));}).finally(()=>{if(!cancelled)setBusy(false);});return()=>{cancelled=true;};},[page,filter,action,refresh]);
   return <div>
     <form className="risk-toolbar" onSubmit={e=>{e.preventDefault();setPage(1);setFilter(search.trim());}}><input aria-label="搜索风控记录" placeholder="搜索用户邮箱、操作人或请求ID" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="处理结果" value={action} onChange={e=>{setAction(e.target.value);setPage(1);}}><option value="">全部结果</option>{Object.entries(riskActions).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="btn">搜索</button><button type="button" className="btn" disabled={busy} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15}/>刷新</button></form>
-    <p className="muted risk-help">记录保留30天。命中依据仅包含配置中的规则特征，不保存原始对话；隐私锁定用户不写入逐请求记录。</p>
+    <p className="muted risk-help">记录保留30天。命中依据包含规则特征和来源，不保存原始对话。隐私锁定用户不写入逐请求记录。</p>
     {error && <ErrorPanel error={error}/>}
     {busy ? <Loading/> : <div className="risk-table-wrap"><table className="risk-table"><thead><tr><th>用户 / 操作人</th><th>处理结果</th><th>依据</th><th>时间（香港）</th><th>详情</th></tr></thead><tbody>{data?.items.map(r=><tr key={r.id}><td>{r.userEmail || '全局配置'}<small>{r.actorId || r.model || '—'}</small></td><td><span className="risk-badge" data-action={r.action}>{riskActions[r.action] || r.action}</span></td><td>{r.reason}<small>{r.details.matches?.map(m=>m.name).join('；')}</small></td><td>{riskDate(r.createdAt)}</td><td><button className="btn" onClick={()=>setDetail(r)}>查看</button></td></tr>)}{!data?.items.length && <tr><td colSpan={5} className="risk-empty">暂无符合条件的处理记录</td></tr>}</tbody></table></div>}
     <Pager page={page} total={data?.total || 0} size={30} busy={busy} change={setPage}/>
     {detail && <Modal title="风控处理详情" onClose={()=>setDetail(undefined)} wide><dl className="risk-details"><dt>用户</dt><dd>{detail.userEmail || '全局配置'}</dd><dt>处理结果</dt><dd>{riskActions[detail.action]}</dd><dt>原因</dt><dd>{detail.reason}</dd><dt>时间</dt><dd>{riskDate(detail.createdAt)}（香港）</dd><dt>请求ID</dt><dd>{detail.requestId || '—'}</dd><dt>接口 / 模型</dt><dd>{detail.endpoint || '—'} / {detail.model || '—'}</dd><dt>操作人</dt><dd>{detail.actorId || '规则引擎'}</dd></dl>
-      {detail.details.matches?.map(m=><div className="risk-match" key={m.id}><strong>{m.name}</strong><p>{m.action === 'block' ? '拒绝规则' : '观察规则'}</p>{m.terms.map((t,i)=><code key={i}>{t}</code>)}</div>)}
+      {detail.details.matches?.map(m=><div className="risk-match" key={m.id}>
+        <strong>{m.name}</strong><p>{m.action === 'block' ? '拒绝规则' : '观察规则'}</p>
+        {m.terms.length ? m.terms.map((t,i)=><div key={i}>
+          <code>{t}</code><p>命中位置 · {riskSourceLabel(m.termSources?.[i])}</p>
+        </div>) : <p>未记录来源</p>}
+      </div>)}
+      {detail.details.matches?.some(m=>m.termSources?.length) && <p className="muted risk-help">命中位置按请求结构判断。用户消息可能含客户端自动附带的内容，不能据此认定用户主动提问。</p>}
       {detail.details.after !== undefined && <><h3>变更前</h3><pre className="risk-json">{JSON.stringify(detail.details.before,null,2)}</pre><h3>变更后</h3><pre className="risk-json">{JSON.stringify(detail.details.after,null,2)}</pre></>}
     </Modal>}
   </div>;
