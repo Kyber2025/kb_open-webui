@@ -155,16 +155,18 @@ async def kyber_login(base: str, email: str, password: str) -> Optional[dict]:
     return None
 
 
-async def kyber_send_register_code(base: str, email: str, client_ip: Optional[str] = None) -> dict:
+async def kyber_send_register_code(
+    base: str, email: str, client_ip: Optional[str] = None, *, turnstile_token: str
+) -> dict:
     try:
         status_code, data = await _post(
-            base, '/auth/register/send-code', {'email': email}, client_ip=client_ip
+            base, '/auth/register/send-code', {'email': email, 'turnstileToken': turnstile_token}, client_ip=client_ip
         )
     except Exception as e:
         raise KyberError('Could not reach the account service. Please try again.', 502) from e
     if status_code in (200, 201):
         return data
-    raise KyberError(_err_message(data, 'Could not send the verification code'), 400)
+    raise KyberError(_err_message(data, 'Could not send the verification code'), status_code if status_code in (403, 429, 503) else 400)
 
 
 async def kyber_register_verify(
@@ -198,7 +200,7 @@ async def kyber_forgot_password(base: str, email: str, client_ip: Optional[str] 
         raise KyberError('Could not reach the account service. Please try again.', 502) from e
     if status_code in (200, 201):
         return data
-    raise KyberError(_err_message(data, 'Could not send the reset code'), 400)
+    raise KyberError(_err_message(data, 'Could not send the reset code'), status_code if status_code in (403, 429, 503) else 400)
 
 
 async def kyber_reset_password(

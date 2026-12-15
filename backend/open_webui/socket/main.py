@@ -39,6 +39,7 @@ from open_webui.socket.utils import RedisDict, RedisLock, YdocManager
 from open_webui.tasks import create_task, stop_item_tasks
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.auth import decode_token
+from open_webui.utils.reseller_portal import is_suspended
 from open_webui.utils.redis import (
     build_sentinel_url,
     get_redis_connection,
@@ -347,6 +348,8 @@ async def connect(sid, environ, auth):
         if data is not None and 'id' in data:
             user = await Users.get_user_by_id(data['id'])
 
+        if is_suspended(user):
+            return False
         if user:
             SESSION_POOL[sid] = {
                 **user.model_dump(
@@ -374,7 +377,7 @@ async def user_join(sid, data):
         return
 
     user = await Users.get_user_by_id(token_data['id'])
-    if not user:
+    if not user or is_suspended(user):
         return
 
     SESSION_POOL[sid] = {
@@ -421,7 +424,7 @@ async def join_channel(sid, data):
         return
 
     user = await Users.get_user_by_id(data['id'])
-    if not user:
+    if not user or is_suspended(user):
         return
 
     # Join all the channels only if user has channels permission
@@ -443,7 +446,7 @@ async def join_note(sid, data):
         return
 
     user = await Users.get_user_by_id(token_data['id'])
-    if not user:
+    if not user or is_suspended(user):
         return
 
     note = await Notes.get_note_by_id(data['note_id'])

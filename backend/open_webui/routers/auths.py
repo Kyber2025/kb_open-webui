@@ -938,6 +938,9 @@ async def signup(
     form_data: SignupForm,
     db: AsyncSession = Depends(get_async_session),
 ):
+    # Once the account bridge is enabled, only its verified registration flow may create accounts.
+    if getattr(request.app.state.config, 'ENABLE_KYBER_AUTH_BRIDGE', False):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail='Use email-verified registration.')
     has_users = await Users.has_users(db=db)
 
     if WEBUI_AUTH:
@@ -987,6 +990,7 @@ async def signup(
 
 class RegisterSendCodeForm(BaseModel):
     email: str
+    turnstileToken: str
     invite_token: str | None = None
 
 
@@ -1017,7 +1021,9 @@ async def register_send_code(
     if not await Users.get_user_by_email(email, db=db):
         await ResellerInvites.reserve(email, form_data.invite_token, db=db)
     try:
-        data = await kyber_send_register_code(kyber_base(request), email, client_ip=get_client_ip(request))
+        data = await kyber_send_register_code(
+            kyber_base(request), email, client_ip=get_client_ip(request), turnstile_token=form_data.turnstileToken
+        )
     except KyberError as e:
         raise HTTPException(status_code=e.status, detail=e.message)
     return {

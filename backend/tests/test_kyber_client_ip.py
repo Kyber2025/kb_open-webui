@@ -106,7 +106,7 @@ class ForwardedForTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_relay_call_carries_the_client_ip(self):
         base = 'http://kyber.invalid/api'
-        await kyber.kyber_send_register_code(base, 'a@example.com', client_ip='203.0.113.9')
+        await kyber.kyber_send_register_code(base, 'a@example.com', turnstile_token='test-proof', client_ip='203.0.113.9')
         await kyber.kyber_register_verify(base, 'a@example.com', '123456', 'password1', client_ip='203.0.113.9')
         await kyber.kyber_forgot_password(base, 'a@example.com', client_ip='203.0.113.9')
         await kyber.kyber_reset_password(base, 'a@example.com', '123456', 'password1', client_ip='203.0.113.9')
@@ -118,8 +118,8 @@ class ForwardedForTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_a_well_formed_address_is_forwarded(self):
         base = 'http://kyber.invalid/api'
         for value in (None, '', 'unknown', '198.51.100.1, 203.0.113.9'):
-            await kyber.kyber_send_register_code(base, 'a@example.com', client_ip=value)
-        await kyber.kyber_send_register_code(base, 'a@example.com', client_ip=' 2001:db8::1 ')
+            await kyber.kyber_send_register_code(base, 'a@example.com', turnstile_token='test-proof', client_ip=value)
+        await kyber.kyber_send_register_code(base, 'a@example.com', turnstile_token='test-proof', client_ip=' 2001:db8::1 ')
         self.assertEqual([c['headers'].get('X-Forwarded-For') for c in calls], [None] * 4 + ['2001:db8::1'])
 
 
@@ -140,8 +140,9 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         # (Documentation ranges such as 198.51.100.0/24 count as non-public here.)
         request = self.request('1.1.1.1, 8.8.4.4, 10.0.0.5, 127.0.0.1')
         form = SimpleNamespace(email='User@Example.com', code=' 123456 ', password='password1', name=None,
-                               new_password='password2', invite_token=None)
+                               new_password='password2', invite_token=None, turnstileToken='test-proof')
         await auths.register_send_code(request, form, db=None)
+        self.assertEqual(relay['kyber_send_register_code'].await_args.kwargs['turnstile_token'], 'test-proof')
         await auths.register_verify(request, None, form, db=None)
         await auths.password_forgot(request, form, db=None)
         await auths.password_reset(request, form, db=None)
