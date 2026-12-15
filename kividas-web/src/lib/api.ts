@@ -99,8 +99,8 @@ export const api = {
     post<User & { token: string }>(`${V1}/auths/signin`, { email, password }),
   // Sign-up and password reset go through the backend's account-service
   // bridge, which emails a 6-digit code and creates or updates the account.
-  sendRegisterCode: (email: string, invite_token?: string) =>
-    post<CodeSent>(`${V1}/auths/register/send-code`, { email, ...(invite_token !== undefined ? { invite_token } : {}) }),
+  sendRegisterCode: (email: string, turnstileToken: string, invite_token?: string) =>
+    post<CodeSent>(`${V1}/auths/register/send-code`, { email, turnstileToken, ...(invite_token !== undefined ? { invite_token } : {}) }),
   registerVerify: (form: {
     email: string;
     code: string;

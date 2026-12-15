@@ -1,3 +1,4 @@
+import { RegistrationChallenge } from "./RegistrationChallenge";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import {
@@ -76,7 +77,13 @@ export function Login({
       setBusy(false);
     }
   }
+  const [proof, setProof] = useState("");
+  const [challenge, setChallenge] = useState(0);
+  const widget = mode === "signup" && (
+    <RegistrationChallenge key={challenge} onToken={setProof} />
+  );
   async function sendCode() {
+    if (busy || (mode === "signup" && !proof)) return;
     const address = email.trim();
     if (!isEmail(address)) {
       setError("Enter a valid email address.");
@@ -86,7 +93,10 @@ export function Login({
       const sent =
         mode === "reset"
           ? await api.forgotPassword(address)
-          : await api.sendRegisterCode(address, inviteToken ?? undefined);
+          : await api.sendRegisterCode(address, proof, inviteToken ?? undefined).finally(() => {
+              setProof("");
+              setChallenge((n) => n + 1);
+            });
       setEmail(address);
       setStep("verify");
       setCooldown(sent?.cooldown_sec || RESEND_FALLBACK_SEC);
@@ -215,8 +225,9 @@ export function Login({
               onChange={(e) => setEmail(e.target.value)}
             />
           </label>
+          {widget}
           {error && <ErrorPanel error={error} />}
-          <button className="btn primary full-width" disabled={busy}>
+          <button className="btn primary full-width" disabled={busy || (!reset && !proof)}>
             {busy ? "Sending…" : "Send code"}
           </button>
         </form>
@@ -251,6 +262,7 @@ export function Login({
             onChange={(e) => setCode(codeDigits(e.target.value))}
           />
         </label>
+        {cooldown <= 0 && widget}
         <div className="auth-aside">
           <button
             type="button"
@@ -266,7 +278,7 @@ export function Login({
           <button
             type="button"
             className="text-btn"
-            disabled={busy || cooldown > 0}
+            disabled={busy || cooldown > 0 || (!reset && !proof)}
             onClick={() => void sendCode()}
           >
             {cooldown > 0 ? `Resend code (${cooldown}s)` : "Resend code"}
