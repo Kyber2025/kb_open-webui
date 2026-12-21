@@ -23,11 +23,12 @@ describe('subscriber Gateway downloads', () => {
   });
   it('ships valid files for guides and both installers', () => {
     expect(gatewayResources).toHaveLength(3);
+    // The authenticated download service packages both customer variants from kividas-web.
     for (const resource of [...gatewayResources]) {
-      const bytes = readFileSync(new URL(`../public/gateway/${resource.file}`, import.meta.url));
+      const bytes = readFileSync(new URL(`../../kividas-web/public/gateway/${resource.file}`, import.meta.url));
       if (resource.format === 'DMG') expect(bytes.subarray(-512, -508).toString()).toBe('koly');
       else { const magic = resource.format === 'PDF' ? '%PDF' : resource.format === 'EXE' ? 'MZ' : 'PK'; expect(bytes.subarray(0, magic.length).toString()).toBe(magic); }
-      const managed = readFileSync(new URL(`../public/gateway/reseller/${resource.file}`, import.meta.url));
+      const managed = readFileSync(new URL(`../../kividas-web/public/gateway/reseller/${resource.file}`, import.meta.url));
       if (resource.format === 'EXE' || resource.format === 'DMG') expect(managed.equals(bytes)).toBe(true);
       else expect(managed.subarray(0, resource.format === 'PDF' ? 4 : 2).toString()).toBe(resource.format === 'PDF' ? '%PDF' : 'PK');
     }

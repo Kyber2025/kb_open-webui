@@ -32,11 +32,13 @@ it('opens credential management only from its primary action and puts downloads 
     await act(async()=>platforms[2].click());
     expect(host.querySelector('.setup-steps')?.textContent).toContain('Start a new CLI session');
     await act(async()=>host.querySelector<HTMLButtonElement>('.resource-note')!.click());
-    expect(host.querySelector('.file-note')?.textContent).toContain('Save your work and quit Claude');
+    expect(host.querySelector('.file-note')?.textContent).toContain('Gateway requires V1.3');
+    expect(host.querySelector('.resource-note[aria-expanded="true"] + .file-note')?.textContent).toContain('Quit Claude and CLI first');
     await act(async()=>root.render(<MemoryRouter><GatewayHome language="zh-CN" signedIn={false} onKeys={onKeys} onUsage={()=>{}}/></MemoryRouter>));
     expect(headings()).toEqual(['下载中心','接入指南']);
     expect(host.querySelector('.setup-steps')?.textContent).toContain('启动新的 CLI 会话');
-    expect(host.querySelector('.file-note')?.textContent).toContain('先保存工作并退出 Claude');
+    expect(host.querySelector('.file-note')?.textContent).toContain('网关最低配置为 V1.3');
+    expect(host.querySelector('.resource-note[aria-expanded="true"] + .file-note')?.textContent).toContain('保存任务并完全退出 Claude 和 CLI');
     await act(async()=>platforms[0].click());
     expect(host.querySelector('.setup-steps')?.textContent).toMatch(/输入 \/bin\/bash，按一次 空格。把解压目录中的 配置Mac\.sh 拖进终端窗口，再按 回车/);
   } finally {
