@@ -22,7 +22,9 @@ it('downloads through the authenticated account endpoint without a public origin
     const setup = gatewayResources.find(item => item.id === 'setup');
     expect(setup?.file).toBe('kividas-gateway-setup-v1.3.zip');
     expect(setup?.name).toContain('V1.3');
-    expect(host.textContent).toContain('升级至 V1.3（无需 Key）');
+    expect(host.textContent).toContain('select your original connection TXT file again');
+    expect(host.textContent).not.toContain('无需 Key');
+    expect(host.textContent).not.toContain('仅保留 Code');
     expect(host.textContent).toContain('Mac / Windows');
     expect(host.textContent).not.toContain('PDF');
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.resource-list button')];

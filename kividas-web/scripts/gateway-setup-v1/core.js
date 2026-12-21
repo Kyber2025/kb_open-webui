@@ -37,7 +37,7 @@ var Kivi = (function () {
     }
     function json(v) { return JSON.stringify(v, null, 2) + '\n'; }
     function gatewayUrl(value) { return value===URL || value===URL+'/'; }
-    function desktopPrivacy(profile, codeOnly) {
+    function desktopPrivacy(profile) {
         profile.disableNonessentialTelemetry=true;
         profile.disableEssentialTelemetry=true;
         profile.disableNonessentialServices=true;
@@ -59,15 +59,6 @@ var Kivi = (function () {
             workspace:{skipWebFetchPreflight:true},builtinBrowser:{enabled:false},
             otlp:{endpoint:'',tracesEnabled:false,desktopLogLevel:'off'}
         };
-        // This also removes Chat from the UI. Only an explicit user choice
-        // may select it, and never leave the profile without a usable surface.
-        if(codeOnly){
-            if(profile.isClaudeCodeForDesktopEnabled===false ||
-               (profile.codeSurface && profile.codeSurface.enabled===false))
-                fail('此配置已停用 Code，无法切换到仅保留 Code。');
-            profile.desktopHome='off';
-            nested.chatSurface={desktopHome:'off'};
-        }
         Object.keys(nested).forEach(function(section){
             if(profile[section]===undefined)return;
             var group=object(profile[section],'桌面设置 '+section);
@@ -112,29 +103,7 @@ var Kivi = (function () {
         ['apiKeyHelper','forceLoginMethod','forceLoginGatewayUrl','forceLoginOrgUUID','model','smallFastModel'].forEach(function(k){delete cli[k];});
         cli.env=env;return env;
     }
-    // Preserve the original installation, including sealed Desktop credentials.
-    function upgradeDesktopHeaders(profile) {
-        var h=object(profile.inferenceCustomHeaders,'桌面自定义请求头');
-        var keys=Object.keys(h);
-        var ids=keys.filter(function(k){return k.toLowerCase()==='x-kividas-device-id';});
-        if(ids.length!==1||!ID.test(h[ids[0]]))fail('桌面安装识别码缺失或重复，请用原接入资料完成一键配置。');
-        keys.forEach(function(k){if(k.toLowerCase()==='x-kividas-config-version')delete h[k];});
-        h['X-Kividas-Config-Version']='v1.3';
-    }
-    function upgradeCliHeaders(env) {
-        var raw=env.ANTHROPIC_CUSTOM_HEADERS;
-        if(typeof raw!=='string')fail('CLI 缺少接入请求头，请用原接入资料完成一键配置。');
-        var ids=[], keep=[];
-        raw.split(/\r\n?|\n/).forEach(function(line){
-            var id=/^\s*x-kividas-device-id\s*:\s*(.*?)\s*$/i.exec(line);
-            if(id)ids.push(id[1]);
-            if(line.trim()&&!/^\s*x-kividas-config-version\s*:/i.test(line))keep.push(line);
-        });
-        if(ids.length!==1||!ID.test(ids[0]))fail('CLI 安装识别码缺失或重复，请用原接入资料完成一键配置。');
-        keep.push('X-Kividas-Config-Version: v1.3');
-        env.ANTHROPIC_CUSTOM_HEADERS=keep.join('\n');
-    }
-    function privacyPlan(fs,paths,codeOnly) {
+    function privacyPlan(fs,paths) {
         var changes=[], clients=[], skipped=[];
         var metaRaw=fs.read(paths.desktop+'/_meta.json');
         if(metaRaw===null){
@@ -155,19 +124,17 @@ var Kivi = (function () {
                 var profile=parse(before,'当前桌面配置');
                 if(profile.inferenceProvider==='gateway'&&gatewayUrl(profile.inferenceGatewayBaseUrl)){
                     if(profile.bootstrapUrl||profile.selfHosted||profile.sessionHost)fail('当前桌面配置由服务器管理，请联系管理员更新。');
-                    upgradeDesktopHeaders(profile);desktopPrivacy(profile,codeOnly);clients.push('Desktop');
+                    desktopPrivacy(profile);clients.push('Desktop');
                     var after=json(profile);if(before!==after)changes.push({path:path,before:before,after:after});
                 }else skipped.push('Desktop：当前启用的不是 Kividas 网关');
             }else skipped.push('Desktop：没有启用的网关配置');
         }
-        if(codeOnly && clients.indexOf('Desktop')<0)fail('请先接入并选中 Kividas 桌面配置，再选择仅保留 Code。');
         var raw=fs.read(paths.cli);
         if(raw===null&&clients.indexOf('Desktop')<0)skipped.push('CLI：未找到现有配置');
         else{
             var cli=parse(raw,'CLI settings.json');
             var env=cli.env===undefined?{}:object(cli.env,'CLI env');
             if(gatewayUrl(env.ANTHROPIC_BASE_URL)||(!env.ANTHROPIC_BASE_URL && clients.indexOf('Desktop')>=0)){
-                if(gatewayUrl(env.ANTHROPIC_BASE_URL))upgradeCliHeaders(env);
                 cliPrivacy(env,cli);cli.env=env;clients.push(gatewayUrl(env.ANTHROPIC_BASE_URL)?'CLI':'Desktop Code');
                 var text=json(cli);if(raw!==text)changes.push({path:paths.cli,before:raw,after:text});
             }else skipped.push('CLI：当前配置未使用 Kividas 网关');
@@ -227,7 +194,7 @@ var Kivi = (function () {
         }).join('\n');
     }
     function plan(fs, paths, target, credentials) {
-        if(target==='privacy'||target==='codeOnly')return privacyPlan(fs,paths,target==='codeOnly').changes;
+        if(target==='privacy')return privacyPlan(fs,paths).changes;
         if(target==='mcp')return mcpPlan(fs,paths,credentials.key);
         var creds = validate(credentials.key, credentials.id), changes = [];
         function add(path, data) { changes.push({path:path, before:fs.read(path), after:json(data)}); }

@@ -100,46 +100,36 @@ function existingProfile(properties={}){
  return memory({'/d/_meta.json':JSON.stringify({entries:[{id,name:'Kividas'}],appliedId:id}),
    ['/d/'+id+'.json']:JSON.stringify(desktop),[paths.cli]:JSON.stringify({env:{ANTHROPIC_BASE_URL:'https://other.invalid'}})});
 }
-for(const codeOnly of [false,true]){
- const f=existingProfile(),before={...f.files};
- const plan=K.privacyPlan(f,paths,codeOnly);
- assert.equal(plan.changes.length,1);
- K.commit(f,plan.changes,'/privacy-backup');
- const p=JSON.parse(f.files['/d/'+id+'.json']);
- assert.equal(p.autoUpdate.disabled,true);
- assert.equal(p.models.catalogEnabled,false);assert.equal(p.models.discoveryEnabled,true);
- assert.equal(p.workspace.skipWebFetchPreflight,true);assert.equal(p.workspace.keep,true);
- assert.equal(p.builtinBrowser.enabled,false);assert.equal(p.otlp.endpoint,'');
- assert.equal(p.otlp.tracesEnabled,false);assert.equal(p.otlp.desktopLogLevel,'off');
- assert.deepEqual(p.inferenceCustomHeaders,{'X-Kividas-Device-ID':id,'X-Kividas-Config-Version':'v1.3'});
- assert.equal(p.desktopHome,codeOnly?'off':'standard');assert.equal(p.chatSurface.desktopHome,p.desktopHome);
- assert.equal(p.inferenceGatewayApiKey,key);assert.equal(p.inferenceCustomHeaders['X-Kividas-Device-ID'],id);
- assert.equal(f.files[paths.cli],before[paths.cli]);
- assert.equal(K.privacyPlan(f,paths,codeOnly).changes.length,0);
- K.restore(f,'/privacy-backup',paths);
- for(const [path,raw] of Object.entries(before))assert.equal(f.files[path],raw);
+const nextKey='sk-kiv-desktop-'+'B'.repeat(43),nextId='00000000-0000-4000-8000-000000000002';
+const txt='Gateway API key: '+nextKey+'\r\nInstallation ID: '+nextId;
+const credentials=K.fromText(txt);
+assert.throws(()=>K.fromText(txt+'\n'+txt));assert.throws(()=>K.fromText('Installation ID: '+nextId));
+for(const target of ['desktop','cli','both']){
+ const f=existingProfile(),before={...f.files},path='/d/'+id+'.json';
+ K.commit(f,K.plan(f,paths,target,credentials),'/backup');
+ if(target!=='cli'){
+  const p=JSON.parse(f.files[path]);
+  assert.equal(p.inferenceGatewayApiKey,nextKey);
+  assert.deepEqual(p.inferenceCustomHeaders,{'X-Kividas-Device-ID':nextId,'X-Kividas-Config-Version':'v1.3'});
+  assert.equal(p.desktopHome,'standard');assert.equal(p.chatSurface.desktopHome,'standard');
+  assert.equal(p.autoUpdate.disabled,true);
+  assert.equal(p.models.catalogEnabled,false);assert.equal(p.models.discoveryEnabled,true);
+  assert.equal(p.workspace.skipWebFetchPreflight,true);assert.equal(p.workspace.keep,true);
+  assert.equal(p.builtinBrowser.enabled,false);assert.equal(p.otlp.endpoint,'');
+ }else assert.equal(f.files[path],before[path]);
+ const env=JSON.parse(f.files[paths.cli]).env;
+ if(target!=='desktop'){
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN,nextKey);
+  assert.equal(env.ANTHROPIC_CUSTOM_HEADERS,'X-Kividas-Device-ID: '+nextId+'\nX-Kividas-Config-Version: v1.3');
+ }else assert.equal(env.ANTHROPIC_BASE_URL,'https://other.invalid');
+ assert.equal(K.plan(f,paths,target,credentials).length,0);
+ K.restore(f,'/backup',paths);
+ for(const [name,data] of Object.entries(before))assert.equal(f.files[name],data);
  cases++;
 }
-for(const override of [{workspace:[]},{models:'invalid'},{otlp:null},{builtinBrowser:false},
- {isClaudeCodeForDesktopEnabled:false},{codeSurface:{enabled:false}},
- {inferenceGatewayBaseUrl:'https://other.invalid'},{bootstrapUrl:'https://managed.invalid'}]){
- const f=existingProfile(override),before={...f.files};
- assert.throws(()=>K.privacyPlan(f,paths,true));assert.deepEqual(f.files,before);cases++;
+const menu="'一键配置 · 桌面端与 CLI','仅配置桌面端','仅配置 CLI','恢复上一次配置'";
+for(const [name,items] of [['mac.js','choice.addItemsWithTitles(['+menu+'])'],['windows.ps1','$target.Items.AddRange(@('+menu+'))']]){
+ const src=fs.readFileSync(__dirname+'/gateway-setup-v1/'+name,'utf8');
+ assert.ok(src.includes(items));assert.doesNotMatch(src,/仅保留 Code|无需 Key/);cases++;
 }
-for(const legacy of ['v1.2','v1.1','v1.3']){
- const env={ANTHROPIC_BASE_URL:'https://ai.kividas.com/api',ANTHROPIC_AUTH_TOKEN:key,
-  ANTHROPIC_CUSTOM_HEADERS:'x-kividas-config-version: '+legacy+'\r\nX-Kividas-Device-ID: '+id+'\r\nX-Extra: keep\nX-Kividas-Config-Version: v1'};
- const before=JSON.stringify({env}),f=memory({[paths.cli]:before});
- K.commit(f,K.privacyPlan(f,paths).changes,'/backup');
- const after=JSON.parse(f.files[paths.cli]).env;
- assert.equal(after.ANTHROPIC_CUSTOM_HEADERS,'X-Kividas-Device-ID: '+id+'\nX-Extra: keep\nX-Kividas-Config-Version: v1.3');
- assert.equal(after.ANTHROPIC_AUTH_TOKEN,key);
- assert.equal(K.privacyPlan(f,paths).changes.length,0);
- K.restore(f,'/backup',paths);assert.equal(f.files[paths.cli],before);cases++;
-}
-for(const bad of ['', 'X-Kividas-Device-ID: invalid', 'X-Kividas-Device-ID: '+id+'\nx-kividas-device-id: '+id]){
- const f=existingProfile();
- f.files[paths.cli]=JSON.stringify({env:{ANTHROPIC_BASE_URL:'https://ai.kividas.com/api',ANTHROPIC_CUSTOM_HEADERS:bad}});
- const before={...f.files};assert.throws(()=>K.privacyPlan(f,paths));assert.deepEqual(f.files,before);cases++;
-}
-console.log(JSON.stringify({passed:cases,scope:'configuration, startup environment, privacy upgrade, optional Code-only, idempotence, exact restoration, failure rollback, concurrent edit protection'}));
+console.log(JSON.stringify({passed:cases,scope:'configuration, startup environment, four menu options, TXT upgrade, privacy settings, idempotence and restore'}));

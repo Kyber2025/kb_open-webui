@@ -120,7 +120,7 @@ try {
  Assert-Native ((New-KiviPlan $paths 'both' $creds).Count -eq 0) 'Upgrade is not idempotent'
  [void](Restore-KiviBackup $backup $paths)
  Assert-Native ((Read-KiviFile $profilePath) -ceq $beforeProfile -and (Read-KiviFile $paths.cli) -ceq $beforeCli -and (Read-KiviFile $paths.mcp) -ceq $beforeMcp) 'Legacy config not restored exactly'
- # Exercise both new menu actions without reading any real client profile.
+ # Reapply the original setup workflow using newly selected TXT data.
  $profile.inferenceCustomHeaders['X-Kividas-Config-Version']='v1.2'
  $profile.models=@{catalogEnabled=$true;discoveryEnabled=$true}
  $profile.otlp=@{endpoint='https://collector.invalid';tracesEnabled=$true}
@@ -129,55 +129,21 @@ try {
  $profile.builtinBrowser=@{enabled=$true}
  $profile.chatSurface=@{desktopHome='standard'}
  $profile.desktopHome='standard'
- $settings.env.ANTHROPIC_BASE_URL='https://other.invalid'
- Write-KiviFile $paths.cli (ConvertTo-KiviJson $settings)
- $foreign=Read-KiviFile $paths.cli
  $original=ConvertTo-KiviJson $profile
  Write-KiviFile $profilePath $original
- foreach ($codeOnly in @($false,$true)) {
-  $plan=New-KiviPrivacyPlan $paths -CodeOnly:$codeOnly
-  Assert-Native ($plan.changes.Count -eq 1) 'Expected only the active desktop profile to change'
-  $privacyBackup=Join-Path $case ('privacy-'+$codeOnly+'.json')
-  [void](Save-KiviPlan $plan.changes $privacyBackup)
-  $checked=Read-KiviJson (Read-KiviFile $profilePath) 'profile'
-  $expected=if ($codeOnly) {'off'} else {'standard'}
-  Assert-Native ($checked.desktopHome -ceq $expected -and $checked.chatSurface.desktopHome -ceq $expected) 'Code-only must be opt-in'
-  Assert-Native ($checked.autoUpdate.disabled -and !$checked.models.catalogEnabled -and $checked.models.discoveryEnabled) 'Nested model or update policy'
-  Assert-Native ($checked.workspace.skipWebFetchPreflight -and $checked.workspace.keep -and !$checked.builtinBrowser.enabled) 'Nested browser or workspace policy'
-  Assert-Native (!$checked.otlp.endpoint -and !$checked.otlp.tracesEnabled -and $checked.otlp.desktopLogLevel -ceq 'off') 'Nested OTLP still enabled'
-  Assert-Native ($checked.inferenceCustomHeaders['X-Kividas-Config-Version'] -ceq 'v1.3') 'Upgrade did not set the new version'
-  Assert-Native ($checked.inferenceGatewayApiKey -ceq $creds.key -and $checked.inferenceCustomHeaders['X-Kividas-Device-ID'] -ceq $creds.id) 'Credentials changed'
-  Assert-Native ((New-KiviPrivacyPlan $paths -CodeOnly:$codeOnly).changes.Count -eq 0) 'Privacy retry changed the profile'
-  Assert-Native ((Read-KiviFile $paths.cli) -ceq $foreign) 'Unrelated CLI changed'
-  [void](Restore-KiviBackup $privacyBackup $paths)
-  Assert-Native ((Read-KiviFile $profilePath) -ceq $original) 'Failed to restore original profile'
- }
- $settings.env.ANTHROPIC_BASE_URL='https://ai.kividas.com/api'
- $settings.env.ANTHROPIC_CUSTOM_HEADERS="X-Kividas-Device-ID: $($creds.id)`r`nx-kividas-config-version: v1.2`nX-Extra: keep`nX-Kividas-Config-Version: v1"
- $beforeCli=ConvertTo-KiviJson $settings
- Write-KiviFile $paths.cli $beforeCli
- $plan=New-KiviPrivacyPlan $paths
- $upgradeBackup=Join-Path $case 'both-v13.json'
- [void](Save-KiviPlan $plan.changes $upgradeBackup)
- $updated=Read-KiviJson (Read-KiviFile $paths.cli) 'CLI'
- Assert-Native ($updated.env.ANTHROPIC_CUSTOM_HEADERS -ceq "X-Kividas-Device-ID: $($creds.id)`nX-Extra: keep`nX-Kividas-Config-Version: v1.3") 'Unexpected CLI headers'
- Assert-Native ((New-KiviPrivacyPlan $paths).changes.Count -eq 0) 'V1.3 upgrade was not idempotent'
+ $parsed=Read-KiviCredentialsText ("Gateway API key: "+$nextKey+[Environment]::NewLine+"Installation ID: "+$nextId)
+ $upgradeBackup=Join-Path $case 'txt-upgrade.json'
+ [void](Save-KiviPlan (New-KiviPlan $paths 'both' $parsed) $upgradeBackup)
+ $checked=Read-KiviJson (Read-KiviFile $profilePath) 'profile'
+ Assert-Native ($checked.desktopHome -ceq 'standard' -and $checked.chatSurface.desktopHome -ceq 'standard') 'Desktop home changed'
+ Assert-Native ($checked.models.catalogEnabled -eq $false -and $checked.models.discoveryEnabled -and $checked.autoUpdate.disabled) 'Nested models or update settings incorrect'
+ Assert-Native ($checked.workspace.skipWebFetchPreflight -and $checked.workspace.keep -and !$checked.builtinBrowser.enabled -and $checked.otlp.endpoint -ceq '') 'Nested privacy settings incorrect'
+ Assert-Native ($checked.inferenceGatewayApiKey -ceq $nextKey -and $checked.inferenceCustomHeaders['X-Kividas-Device-ID'] -ceq $nextId -and $checked.inferenceCustomHeaders['X-Kividas-Config-Version'] -ceq 'v1.3') 'Desktop must apply selected TXT'
+ $updated=Read-KiviJson (Read-KiviFile $paths.cli) 'settings'
+ Assert-Native ($updated.env.ANTHROPIC_AUTH_TOKEN -ceq $nextKey -and $updated.env.ANTHROPIC_CUSTOM_HEADERS -ceq "X-Kividas-Device-ID: $nextId`nX-Kividas-Config-Version: v1.3") 'CLI must apply selected TXT'
+ Assert-Native ((New-KiviPlan $paths 'both' $parsed).Count -eq 0) 'TXT upgrade was not idempotent'
  [void](Restore-KiviBackup $upgradeBackup $paths)
- Assert-Native ((Read-KiviFile $paths.cli) -ceq $beforeCli) 'V1.2 restoration failed'
- $settings.env.ANTHROPIC_CUSTOM_HEADERS='X-Kividas-Config-Version: v1.2'
- Write-KiviFile $paths.cli (ConvertTo-KiviJson $settings)
- $rejected=$false
- try { [void](New-KiviPrivacyPlan $paths) } catch { $rejected=$true }
- Assert-Native $rejected 'Missing installation ID accepted'
- Write-KiviFile $paths.cli $foreign
- foreach ($invalid in @(@{workspace='broken'},@{isClaudeCodeForDesktopEnabled=$false},@{inferenceGatewayBaseUrl='https://other.invalid'})) {
-  $bad=Read-KiviJson $original 'profile'
-  foreach ($k in $invalid.Keys) { $bad[$k]=$invalid[$k] }
-  Write-KiviFile $profilePath (ConvertTo-KiviJson $bad)
-  $rejected=$false
-  try { [void](New-KiviPrivacyPlan $paths -CodeOnly) } catch { $rejected=$true }
-  Assert-Native $rejected 'Invalid or unrelated profile accepted'
- }
+ Assert-Native ((Read-KiviFile $profilePath) -ceq $original -and (Read-KiviFile $paths.cli) -ceq $beforeCli -and (Read-KiviFile $paths.mcp) -ceq $beforeMcp) 'TXT upgrade restore failed'
  foreach ($partial in @($false,$true)) {
   & {
    $case=Join-Path $root ('fault-'+$partial)
@@ -218,7 +184,7 @@ try {
  $display=''
  try { [void](Read-KiviJson (Read-KiviFile $badPath) 'CLI settings.json') } catch { $display=Format-KiviProblem $_ }
  Assert-Native ($display.Contains('不是有效 JSON') -and $display.Contains('[已隐藏].json') -and !$display.Contains($creds.key)) 'JSON error with a sensitive path was not sanitized'
- @{passed=18;actualWindows=($env:OS -eq 'Windows_NT');startupEnvironmentTested=($env:OS -eq 'Windows_NT');scope='TXT credential replacement and rejected import, PowerShell configuration, privacy upgrade, optional Code-only and desktop mode/environment write, idempotence, exact restore, failure diagnostics and credential redaction'} | ConvertTo-Json -Compress
+ @{passed=12;actualWindows=($env:OS -eq 'Windows_NT');startupEnvironmentTested=($env:OS -eq 'Windows_NT');scope='TXT credential replacement and rejected import, PowerShell configuration, TXT upgrade, nested privacy settings and desktop mode/environment write, idempotence, exact restore, failure diagnostics and credential redaction'} | ConvertTo-Json -Compress
 } finally {
  if ($env:OS -eq 'Windows_NT' -and (Read-KiviStartupEnv $flag) -cne $originalEnv) { Write-KiviStartupEnv $flag $originalEnv }
  if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

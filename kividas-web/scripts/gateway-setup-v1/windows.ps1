@@ -184,7 +184,7 @@ function Set-KiviMainCacheSettings($Settings) {
     $settingsEnv.CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL=''
     $Settings.env=$settingsEnv
 }
-function Set-KiviDesktopPrivacy($Profile,[switch]$CodeOnly) {
+function Set-KiviDesktopPrivacy($Profile) {
     $Profile.disableNonessentialTelemetry=$true
     $Profile.disableEssentialTelemetry=$true
     $Profile.disableNonessentialServices=$true
@@ -204,13 +204,6 @@ function Set-KiviDesktopPrivacy($Profile,[switch]$CodeOnly) {
         workspace=@{skipWebFetchPreflight=$true}
         builtinBrowser=@{enabled=$false}
         otlp=@{endpoint='';tracesEnabled=$false;desktopLogLevel='off'}
-    }
-    if ($CodeOnly) {
-        if ($Profile.isClaudeCodeForDesktopEnabled -eq $false -or $Profile.codeSurface.enabled -eq $false) {
-            Stop-KiviError '此配置已停用 Code，无法切换到仅保留 Code。'
-        }
-        $Profile.desktopHome='off'
-        $nested.chatSurface=@{desktopHome='off'}
     }
     foreach ($section in $nested.Keys) {
         if (!$Profile.Contains($section)) { continue }
@@ -235,27 +228,7 @@ function Set-KiviCliPrivacy($EnvMap,$Settings) {
     $EnvMap.ENABLE_CLAUDEAI_MCP_SERVERS='false'
     if ($null -ne $Settings) { $Settings.skipWebFetchPreflight=$true;$Settings.feedbackSurveyRate=0 }
 }
-function Update-KiviDesktopHeaders($Profile) {
-    $headers=$Profile.inferenceCustomHeaders
-    if ($headers -isnot [System.Collections.IDictionary]) { Stop-KiviError '桌面缺少接入请求头，请用原接入资料完成一键配置。' }
-    $ids=@($headers.Keys | Where-Object { $_ -ieq 'X-Kividas-Device-ID' })
-    if ($ids.Count -ne 1 -or $headers[$ids[0]] -notmatch $script:IdPattern) { Stop-KiviError '桌面安装识别码缺失或重复，请用原接入资料完成一键配置。' }
-    foreach ($key in @($headers.Keys)) { if ($key -ieq 'X-Kividas-Config-Version') { [void]$headers.Remove($key) } }
-    $headers['X-Kividas-Config-Version']='v1.3'
-}
-function Update-KiviCliHeaders($SettingsEnv) {
-    $lines=$SettingsEnv.ANTHROPIC_CUSTOM_HEADERS
-    if ($lines -isnot [string]) { Stop-KiviError 'CLI 缺少接入请求头，请用原接入资料完成一键配置。' }
-    $ids=@();$keep=@()
-    foreach ($line in ($lines -split '\r\n?|\n')) {
-        if ($line -match '^\s*X-Kividas-Device-ID\s*:\s*(.*?)\s*$') { $ids+=$Matches[1] }
-        if ($line.Trim() -and $line -notmatch '^\s*X-Kividas-Config-Version\s*:') { $keep+=$line }
-    }
-    if ($ids.Count -ne 1 -or $ids[0] -notmatch $script:IdPattern) { Stop-KiviError 'CLI 安装识别码缺失或重复，请用原接入资料完成一键配置。' }
-    $keep+='X-Kividas-Config-Version: v1.3'
-    $SettingsEnv.ANTHROPIC_CUSTOM_HEADERS=$keep -join "`n"
-}
-function New-KiviPrivacyPlan($Paths,[switch]$CodeOnly) {
+function New-KiviPrivacyPlan($Paths) {
     $changes=New-Object 'System.Collections.Generic.List[object]'
     $clients=New-Object 'System.Collections.Generic.List[string]'
     $skipped=New-Object 'System.Collections.Generic.List[string]'
@@ -279,22 +252,19 @@ function New-KiviPrivacyPlan($Paths,[switch]$CodeOnly) {
             $profile=Read-KiviJson $before '当前桌面配置'
             if ($profile.inferenceProvider -ceq 'gateway' -and (Test-KiviGatewayUrl $profile.inferenceGatewayBaseUrl)) {
                 if ($profile.bootstrapUrl -or $profile.selfHosted -or $profile.sessionHost) { Stop-KiviError '当前桌面配置由服务器管理，请联系管理员更新。' }
-                Update-KiviDesktopHeaders $profile
-                Set-KiviDesktopPrivacy $profile -CodeOnly:$CodeOnly
+                Set-KiviDesktopPrivacy $profile
                 $clients.Add('Desktop');$after=ConvertTo-KiviJson $profile
                 if ($before -cne $after) { $changes.Add(@{path=$path;before=$before;after=$after}) }
             } else { $skipped.Add('Desktop：当前启用的不是 Kividas 网关') }
         } else { $skipped.Add('Desktop：没有启用的网关配置') }
     }
     $raw=Read-KiviFile $Paths.cli
-    if ($CodeOnly -and !$clients.Contains('Desktop')) { Stop-KiviError '请先接入并选中 Kividas 桌面配置，再选择仅保留 Code。' }
     if ($null -eq $raw -and !$clients.Contains('Desktop')) { $skipped.Add('CLI：未找到现有配置') }
     else {
         $cli=Read-KiviJson $raw 'CLI settings.json';$settingsEnv=$cli.env
         if ($null -eq $settingsEnv -and !$cli.Contains('env')) { $settingsEnv=[ordered]@{} }
         if ($settingsEnv -isnot [System.Collections.IDictionary]) { Stop-KiviError 'CLI env 格式不正确，未修改配置。' }
         if ((Test-KiviGatewayUrl $settingsEnv.ANTHROPIC_BASE_URL) -or (!$settingsEnv.ANTHROPIC_BASE_URL -and $clients.Contains('Desktop'))) {
-            if (Test-KiviGatewayUrl $settingsEnv.ANTHROPIC_BASE_URL) { Update-KiviCliHeaders $settingsEnv }
             Set-KiviCliPrivacy $settingsEnv $cli;$cli.env=$settingsEnv
             if (Test-KiviGatewayUrl $settingsEnv.ANTHROPIC_BASE_URL) { $clients.Add('CLI') } else { $clients.Add('Desktop Code') }
             $after=ConvertTo-KiviJson $cli
@@ -317,7 +287,7 @@ function Get-KiviPrivacyPaths {
     if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'Claude-3p')) -and (Test-Path (Join-Path $env:APPDATA 'Claude-3p'))) { Stop-KiviError '检测到旧版桌面数据目录，请先完成官方 Claude 数据迁移，退出后再更新。' }
     return @{desktop=(Join-Path $env:LOCALAPPDATA 'Claude-3p\configLibrary');cli=(Join-Path $env:USERPROFILE '.claude\settings.json');mcp=(Join-Path $env:USERPROFILE '.claude.json')}
 }
-function Invoke-KiviPrivacyUpdate([switch]$Restore,[switch]$CodeOnly) {
+function Invoke-KiviPrivacyUpdate([switch]$Restore) {
     Set-KiviStage '检查客户端和管理策略'
     $paths=Get-KiviPrivacyPaths
     $backups=Join-Path $env:LOCALAPPDATA 'KividasSetup\backups'
@@ -329,21 +299,17 @@ function Invoke-KiviPrivacyUpdate([switch]$Restore,[switch]$CodeOnly) {
         return '已恢复上一次隐私设置。请重新打开 Claude 和 CLI。'
     }
     Set-KiviStage '读取并检查隐私配置'
-    $plan=New-KiviPrivacyPlan $paths -CodeOnly:$CodeOnly
+    $plan=New-KiviPrivacyPlan $paths
     $backup=Join-Path $backups ((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH-mm-ss-fff')+'-privacy-'+[guid]::NewGuid().ToString()+'.json')
     $changed=Save-KiviPlan $plan.changes $backup
     # Read back the effective files. Success requires all planned settings to remain closed.
     Set-KiviStage '回读校验隐私配置'
-    $verify=New-KiviPrivacyPlan $paths -CodeOnly:$CodeOnly
+    $verify=New-KiviPrivacyPlan $paths
     if ($verify.changes.Count -or (($verify.clients -join ',') -cne ($plan.clients -join ','))) { Stop-KiviError '更新后配置又发生变化，请保留备份并联系服务方。' }
-    $message='已升级至 V1.3 并备份原配置。';if(!$changed){$message='已是 V1.3，隐私设置已一致。'}
+    $message='隐私设置已更新并备份。';if(!$changed){$message='隐私设置已经生效，无需重复更新。'}
     $message+="`n已核对："+($plan.clients -join '、')
     if ($plan.skipped.Count) { $message+="`n"+($plan.skipped -join "`n") }
     $message+="`n`n请重新打开 Claude 和 CLI，新建会话后测试对话和工具调用。`n不需要重新登录、填写 Key 或安装识别码。`n本工具只验证本机配置；正常联网与工具调用需在新会话确认。`n如需撤销，请重新运行工具，选择「恢复上一次配置」。"
-    if ($plan.clients -contains 'Desktop') {
-        if ($CodeOnly) { $message+="`n此桌面配置已设为仅保留 Code，聊天和 Cowork 已关闭。" }
-        $message+="`n请确认正在使用 Kividas 第三方模式。标准版仍可能直连下载组件。需要限制直连时，请参阅使用说明中的官方离线安装方式。"
-    }
     return $message
 }
 
@@ -598,7 +564,7 @@ function Start-KiviSetup {
     $included.BackColor=[Drawing.ColorTranslator]::FromHtml('#E8EFFD');$included.TextAlign='MiddleCenter'
     [void](TextLabel '01   选择客户端' 29 218 620 27 11 $ink)
     $target=New-Object Windows.Forms.ComboBox;$target.DropDownStyle='DropDownList';$target.Location=New-Object Drawing.Point(29,251);$target.Size=New-Object Drawing.Size(622,32)
-    [void]$target.Items.AddRange(@('一键配置 · 桌面端与 CLI','仅配置桌面端','仅配置 CLI','恢复上一次配置','升级至 V1.3（无需 Key）','升级至 V1.3 · 仅保留 Code（关闭聊天和 Cowork）'));$target.SelectedIndex=0;$form.Controls.Add($target)
+    [void]$target.Items.AddRange(@('一键配置 · 桌面端与 CLI','仅配置桌面端','仅配置 CLI','恢复上一次配置'));$target.SelectedIndex=0;$form.Controls.Add($target)
     [void](TextLabel '02   导入接入资料' 29 302 420 27 11 $ink)
     $import=New-Object Windows.Forms.Button;$import.Text='选择 TXT 文件';$import.Location=New-Object Drawing.Point(481,296);$import.Size=New-Object Drawing.Size(170,34);$import.FlatStyle='Flat';$import.ForeColor=$accent;$import.BackColor=[Drawing.Color]::White;$form.Controls.Add($import)
     [void](TextLabel 'Gateway API key' 29 343 295 24 9 $muted)
@@ -623,25 +589,14 @@ function Start-KiviSetup {
         }
     })
     $target.Add_SelectedIndexChanged({
-        $useCredentials=$target.SelectedIndex -lt 3
-        $key.Enabled=$useCredentials;$device.Enabled=$useCredentials;$import.Enabled=$useCredentials
-        $restoring=$target.SelectedIndex -eq 3
+        $restoring=$target.SelectedIndex -eq 3;$key.Enabled=!$restoring;$device.Enabled=!$restoring;$import.Enabled=!$restoring
         if($restoring){$apply.Text='恢复配置';$status.Text='撤销最近一次配置；如有后续修改，会先停止以保护你的更改。'}
-        elseif($target.SelectedIndex -ge 4){
-            $apply.Text='更新隐私设置'
-            $status.Text=if ($target.SelectedIndex -eq 5) {'将关闭此桌面配置的聊天和 Cowork。可恢复备份。'} else {'保留现有接入和功能选择，无需重新导入资料。'}
-        }
         else{$apply.Text='开始配置  →';$status.Text='自动备份原配置，保留项目文件、记忆和历史记录。'}
     })
     $apply.Add_Click({
         $apply.Enabled=$false;$import.Enabled=$false;$target.Enabled=$false
         try {
             Set-KiviStage '检查客户端和管理策略'
-            if ($target.SelectedIndex -ge 4) {
-                $result=Invoke-KiviPrivacyUpdate -CodeOnly:($target.SelectedIndex -eq 5)
-                [void][Windows.Forms.MessageBox]::Show($result,'隐私设置')
-                $form.Close();return
-            }
             $selected=@('both','desktop','cli','both')[$target.SelectedIndex]
             if ($env:CLAUDE_CONFIG_DIR -or $env:CLAUDE_USER_DATA_DIR) { Stop-KiviError '检测到自定义配置目录，请联系服务方适配该位置。' }
             if (@(Get-Process -Name Claude -ErrorAction SilentlyContinue).Count) { Stop-KiviError '桌面与 CLI 共用部分配置。请先保存任务，退出 Claude 并结束 CLI 会话，再运行工具。' }
@@ -676,10 +631,9 @@ function Start-KiviSetup {
             $changed=Save-KiviPlan $changes $backup
             $message='已完成接入、用量 MCP 和隐私设置。自动更新、内置浏览器、部分在线预览及遥测已关闭。原配置已自动备份。';if(!$changed){$message='配置已经一致，无需重复写入。'}
             $message+="`n`n重新打开 Claude，并新建会话。桌面首次可能需要 Continue；仍在个人账号模式时，请切换到网关。`nCLI 可用 /status 检查连接，再发送一条消息。`n`n项目文件、记忆、历史记录和原权限规则均保留。需要撤销时，运行本工具并选择「恢复上一次配置」。"
-            if ($selected -ne 'cli') { $message+="`n标准版仍可能直连下载组件。需要限制直连时，请参阅使用说明中的官方离线安装方式。" }
             [void][Windows.Forms.MessageBox]::Show($message,'配置已完成');$form.Close()
         } catch { $status.Text='配置未完成，详细原因见提示。';[void][Windows.Forms.MessageBox]::Show((Format-KiviProblem $_),'未完成配置') }
-        finally { $apply.Enabled=$true;$target.Enabled=$true;$import.Enabled=$target.SelectedIndex -lt 3 }
+        finally { $apply.Enabled=$true;$target.Enabled=$true;$import.Enabled=$target.SelectedIndex -ne 3 }
     })
     [void]$form.ShowDialog()
 }
