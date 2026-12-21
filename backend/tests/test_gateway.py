@@ -158,6 +158,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_resource_download_selects_recipient_version_and_cannot_be_overridden(self):
         import tempfile
+        self.assertIn('kividas-gateway-setup-v1.3.zip', gateway.RESOURCE_FILES)
         self.assertIn('kividas-gateway-setup-v1.2.zip', gateway.RESOURCE_FILES)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); (root/'gateway'/'reseller').mkdir(parents=True)
@@ -171,6 +172,8 @@ class GatewayTests(unittest.TestCase):
                         response = client.get(path+'/resources/'+name+'?reseller=false', headers=headers)
                         self.assertEqual(response.status_code, 200)
                         self.assertEqual(response.content, expected)
+                        if name.startswith('kividas-gateway-setup-'):
+                            self.assertIn('kividas-gateway-setup-v1.3.zip', response.headers['content-disposition'])
                         self.assertIn('no-store', response.headers['cache-control'])
                 self.assertEqual(client.get(path+'/resources/claude-desktop-macos.pdf').status_code, 401)
                 self.assertEqual(client.get(path+'/resources/unknown.pdf', headers=headers).status_code, 404)

@@ -22,8 +22,9 @@ export function GatewayResources({ configurationNote }: { configurationNote?: Re
     </button>; }
   return <div>
     <div className="gateway-resources">{gatewayResources.filter(r => !r.id.startsWith('usage-')).map(tile)}</div>
-    <p className="muted gateway-setup-note">V1.2 包含接入、用量 MCP、隐私增强和 Code 主对话 1 小时缓存。已配置用户可继续使用，无需降级或重新生成 Key。需要修复桌面配置警告或更新设置时，下载当前 V1.2，沿用原 Key 和安装识别码重复配置即可。请先保存任务并退出 Claude，完成后重启并新建会话。原配置会备份，项目、历史记录和其他 MCP 保留。</p>
-    <p className="muted gateway-setup-note">隐私增强会关闭遥测、自动更新、官方模型目录和域名预检，并停用内置浏览器及部分在线预览。后续需要手动更新客户端。运行组件下载、用户启用的工具和第三方 MCP 仍可能联网；这些设置不能代替系统网络代理。</p>
+    <p className="muted gateway-setup-note">网关最低配置为 V1.3，包含接入、用量 MCP、隐私增强和 Code 主对话 1 小时缓存。请保存任务并退出 Claude 和 CLI。已接入 V1.2 可选择“升级至 V1.3（无需 Key）”。首次使用或更早版本请用接入资料完成一键配置。工具会自动备份，保留项目、历史记录和其他 MCP。完成后重启并新建会话。</p>
+    <p className="muted gateway-setup-note">默认保留当前功能。选择“仅保留 Code”会关闭此桌面配置的聊天和 Cowork 入口，已登记的设备仍会保留。需要撤销时请选择“恢复上一次配置”。</p>
+    <p className="muted gateway-setup-note">隐私增强会关闭遥测、自动更新、官方模型目录和域名预检，并停用内置浏览器及部分在线预览。请手动更新客户端。标准版下载组件时，下载服务仍可看到公网出口 IP。要减少这类直连，请参阅包内的离线安装说明。外部工具和 MCP 仍可独立联网。</p>
     {configurationNote}
     <section className="gateway-usage-downloads" aria-label="用量悬浮球下载">
       <h3>用量悬浮球</h3>

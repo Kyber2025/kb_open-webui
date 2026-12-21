@@ -3,7 +3,7 @@ import hashlib,re,shutil,zipfile,json
 
 root=Path(__file__).resolve().parent
 workspace=root.parent
-readme='''Kividas 一键配置 · V1.2（2026-12-02）
+readme='''Kividas 一键配置 · V1.3（2026-12-21 隐私更新）
 初始化接入配置 · 用量 MCP · 隐私增强 · 主对话 1 小时缓存
 
 开始使用
@@ -14,22 +14,32 @@ readme='''Kividas 一键配置 · V1.2（2026-12-02）
 5. 一次完成接入初始化、用量 MCP、遥测和主对话 1 小时缓存设置；重新打开客户端并新建会话。
 
 已配置用户如何更新
-已配置的 V1.1 / V1.2 可以继续使用，无需降级或生成新 Key。需要修复桌面配置警告或更新隐私设置时，请下载当前 V1.2 并重新运行“一键配置”，沿用原接入 Key 和安装识别码。
-选择需要使用的客户端；同时使用桌面和 CLI 时请选择“两者”。正常的已有配置可以重复运行，会更新原 Kividas 配置，不建立重复配置或安装身份。
+已接入 V1.2 的用户可直接选择“升级至 V1.3（无需 Key）”。此操作读取当前选中的 Kividas 配置，保留凭据、安装识别码和功能选择，不发起联网验证。
+升级会同步当前 Kividas 桌面配置和已接入的 CLI 的版本标识。找不到安装识别码或使用更早版本时，请用原接入资料完成一键配置，无需重新生成有效的 Key。恢复旧版备份后需要重新升级才能使用网关推理。
+只使用 Code 时，可选择“升级至 V1.3 · 仅保留 Code”。此操作会在当前 Kividas 桌面配置中关闭聊天和 Cowork 入口，减少远程设备注册的使用场景。新用户请先完成接入再选此项。需保留聊天或 Cowork 时请选择普通隐私更新。
 配置完成后完全退出并重启客户端，再新建会话。
-项目、历史记录和其他 MCP 保留；配置会先备份，需要撤销时从菜单选择“恢复上一次配置”。网关不强制要求 V1.2 配置标识。
+项目、历史记录和其他 MCP 保留。配置会先备份，需要撤销时从菜单选择“恢复上一次配置”。
 
 菜单
 - 一键配置 · 桌面端与 CLI（默认）
 - 仅配置桌面端
 - 仅配置 CLI
 - 恢复上一次配置
-用量 MCP 和关闭遥测已整合进配置流程，不再单独选择。
+- 升级至 V1.3（无需 Key）
+- 升级至 V1.3 · 仅保留 Code（关闭聊天和 Cowork）
+
+需要限制官方直连时
+网关只能处理经过网关的请求。仅保留 Code 不会撤销已经登记的设备，也不能阻止其他账号、进程或插件联网。
+标准版仍可能从 downloads.claude.ai 下载 Code 和工作空间组件，下载服务可见该连接的公网出口 IP。
+如需避免这类终端直连，请由管理员在联网机器上获取官方离线安装包，按平台分发并安排后续安全更新。不要在受限终端上直接下载。
+使用 Desktop 19.28495.1 或更新的离线版，保留关闭自动更新和官方模型目录的配置。确认使用第三方网关模式。可选服务和外部工具仍需单独管理。
+官方离线安装说明 https://claude.com/docs/third-party/claude-desktop/offline-installation
+官方网络说明 https://claude.com/docs/third-party/claude-desktop/telemetry
 
 初始化会做什么
 - 先备份，再重建选定客户端的网关地址、认证和自定义请求头。
 - CLI 清理旧认证帮助程序、强制登录设置、旧 provider 选择和旧模型覆盖。
-- 自定义请求头重新建立，只保留本次接入所需的安装识别码及 v1.2 配置标识；这些内部请求头不会转发给上游。
+- 自定义请求头重新建立，只保留本次接入所需的安装识别码及 v1.3 配置标识；这些内部请求头不会转发给上游。
 - 安装识别码沿用原配套值，不随机生成或更换；不要在其他设备复用。
 - 配置远程 kividas-usage MCP，保留其他 MCP；旧的同名本地/远程用量配置会合并。
 - 关闭遥测、错误和 OpenTelemetry 导出（含主机 ID）。
@@ -43,7 +53,7 @@ readme='''Kividas 一键配置 · V1.2（2026-12-02）
 工具不读取 Mac 钥匙串，不要求管理员密码，也不安装或更新 Claude。
 
 验证与恢复
-写入前验证用量服务的连接；这不是模型推理测试，也不会刷新上游模型用量。
+首次接入会验证用量服务的连接。仅更新隐私设置时只回读本地配置，无法确认实际网络流量。
 完成后新建会话并发送一条消息。CLI 可用 /status 检查连接，再请求“查询我的 Kividas 用量”。
 首次使用 MCP 时按客户端提示授权。用量 MCP 适用于 CLI / Code 本地会话。
 重复运行不会创建重复配置；写入失败会回滚。恢复遇到后续修改会停止，避免覆盖新更改。
@@ -76,12 +86,12 @@ Code/VM 运行组件下载仍可能访问 downloads.claude.ai；完全限制直�
 教程：https://ai.kividas.com/api/mcp/usage/guide
 下载页面：https://chat.kividas.com/code
 '''
-mac='''Mac 启动说明 · V1.2
+mac='''Mac 启动说明 · V1.3
 
 1. 完整解压工具，打开“终端”。
 2. 输入 /bin/bash 和一个空格。
 3. 将同文件夹内的“配置Mac.sh”拖入终端，再回车。
-4. 选择配置范围，导入原接入 TXT；初始化、用量 MCP、关闭遥测和主对话 1 小时缓存一起完成。
+4. 首次配置时，选择配置范围并导入原接入 TXT。已接入 V1.2 可选择“升级至 V1.3（无需 Key）”。只用 Code 的用户可选择“仅保留 Code”，这会关闭聊天和 Cowork 入口。
 5. 重新打开 Claude / CLI 并新建会话。
 
 无需 sudo、管理员密码或钥匙串密码。
@@ -93,7 +103,7 @@ results=[]
 code_files=['core.js','mac.js','windows.ps1','配置Mac.sh','配置Windows.cmd']
 package_files=code_files+['使用说明.txt','Mac启动说明.txt','SHA256SUMS.txt']
 for reseller in (False,True):
-    dest=workspace/'dist-setup'/'v1.2'/('reseller' if reseller else 'direct')/'Kividas一键配置'
+    dest=workspace/'dist-setup'/'v1.3'/('reseller' if reseller else 'direct')/'Kividas一键配置'
     dest.mkdir(parents=True,exist_ok=True)
     for name in code_files:
         shutil.copyfile(root/'gateway-setup-v1'/name,dest/name)
@@ -103,13 +113,13 @@ for reseller in (False,True):
         (dest/name).write_bytes(('\ufeff'+body.replace('\n','\r\n')).encode())
     sums=''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in sorted(dest/name for name in package_files if name!='SHA256SUMS.txt'))
     (dest/'SHA256SUMS.txt').write_text(sums)
-    out=workspace/'public/gateway'/('reseller' if reseller else '')/'kividas-gateway-setup-v1.2.zip'
+    out=workspace/'public/gateway'/('reseller' if reseller else '')/'kividas-gateway-setup-v1.3.zip'
     out.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
         for p in sorted(dest/name for name in package_files):
             data=p.read_bytes()
             assert not re.search(rb'sk-kiv-desktop-[A-Za-z0-9_-]{40,128}',data),'Credential-like literal in package'
-            entry=zipfile.ZipInfo('Kividas一键配置/'+p.name,(2026,12,2,12,0,0));entry.create_system=3
+            entry=zipfile.ZipInfo('Kividas一键配置/'+p.name,(2026,12,21,13,0,0));entry.create_system=3
             entry.external_attr=((0o100755 if p.suffix=='.sh' else 0o100644)<<16);entry.compress_type=zipfile.ZIP_DEFLATED
             archive.writestr(entry,data)
     with zipfile.ZipFile(out) as archive:
@@ -119,5 +129,5 @@ for reseller in (False,True):
             digest,name=line.split('  ',1)
             assert hashlib.sha256(archive.read('Kividas一键配置/'+name)).hexdigest()==digest
     results.append({'file':str(out),'bytes':out.stat().st_size,'sha256':hashlib.sha256(out.read_bytes()).hexdigest()})
-(workspace/'dist-setup/v1.2-packages.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+(workspace/'dist-setup/v1.3-packages.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
 for item in results:print(json.dumps(item,ensure_ascii=False))

@@ -21,8 +21,9 @@ export function GatewayResources({ signedIn, onSignIn, language }: { signedIn: b
       const title=language==='en' ? r.englishTitle : primary ? '网关配置工具' : r.title;
       const Icon=primary?FileArchive:r.id==='usage-windows'?PanelsTopLeft:Monitor;
       return <button key={r.id} type="button" className={'resource-row'+(primary?' featured':'')} disabled={!!downloading} onClick={()=>void download(r)}>
-        <span className="file-icon"><Icon size={16}/></span><span className="file-copy"><strong>{title}</strong><small>{downloading===r.id?t.downloading:primary?'Mac / Windows · V1.2 · ZIP':r.format+' · v0.4.4'}</small></span><Download className="resource-download" size={15}/></button>;
+        <span className="file-icon"><Icon size={16}/></span><span className="file-copy"><strong>{title}</strong><small>{downloading===r.id?t.downloading:primary?'Mac / Windows · V1.3 · ZIP':r.format+' · v0.4.4'}</small></span><Download className="resource-download" size={15}/></button>;
     })}</div>
+    <p className="file-note">{t.setupNotice}</p>
     <button className="resource-note" onClick={()=>setNotes(!notes)} aria-expanded={notes}><Box size={15}/>{t.toolNotes}<ChevronDown size={15} className={notes?'rotated':''}/></button>
     {notes && <p className="file-note">{t.toolHelp}</p>}
   </section>;

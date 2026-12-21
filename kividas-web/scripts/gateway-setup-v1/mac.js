@@ -59,7 +59,7 @@ function checkMcpKey(key){
     var payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'kividas-setup',version:'1.1'}}});
     var task=$.NSTask.alloc.init, input=$.NSPipe.pipe, output=$.NSPipe.pipe;
     task.launchPath='/usr/bin/curl';
-    task.arguments=['--silent','--show-error','--proto','=https','--tlsv1.2','--max-time','15','--request','POST','--header','Content-Type: application/json','--header','Accept: application/json, text/event-stream','--data-binary',payload,'--config','-','--write-out','\\n%{http_code}','https://ai.kividas.com/api/mcp/usage'];
+    task.arguments=['--silent','--show-error','--proto','=https','--tlsv1.3','--max-time','15','--request','POST','--header','Content-Type: application/json','--header','Accept: application/json, text/event-stream','--data-binary',payload,'--config','-','--write-out','\\n%{http_code}','https://ai.kividas.com/api/mcp/usage'];
     task.standardInput=input;task.standardOutput=output;task.standardError=$.NSPipe.pipe;
     task.launch;
     input.fileHandleForWriting.writeData($('header = "Authorization: Bearer '+key+'"\n').dataUsingEncoding($.NSUTF8StringEncoding));
@@ -77,7 +77,7 @@ function checkMcpKey(key){
 function setupMenu(){
     var alert=$.NSAlert.alloc.init;
     alert.messageText='配置 Claude';
-    alert.informativeText='KIVIDAS  ·  V1.2\n\n一次完成接入、用量 MCP 和隐私设置。\n将停用自动更新、内置浏览器和部分在线预览。';
+    alert.informativeText='KIVIDAS  ·  V1.3\n\n一次完成接入、用量 MCP 和隐私设置。\n将停用自动更新、内置浏览器和部分在线预览。';
     alert.addButtonWithTitle('继续');alert.addButtonWithTitle('取消');
     var view=$.NSView.alloc.initWithFrame($.NSMakeRect(0,0,440,126));
     function label(text,y,size,color){
@@ -87,14 +87,15 @@ function setupMenu(){
     }
     label('选择要配置的客户端',97,13,$.NSColor.labelColor);
     var choice=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(0,58,440,32),false);
-    choice.addItemsWithTitles(['一键配置 · 桌面端与 CLI','仅配置桌面端','仅配置 CLI','恢复上一次配置']);
+    choice.addItemsWithTitles(['一键配置 · 桌面端与 CLI','仅配置桌面端','仅配置 CLI','恢复上一次配置',
+        '升级至 V1.3（无需 Key）','升级至 V1.3 · 仅保留 Code（关闭聊天和 Cowork）']);
     view.addSubview(choice);
     label('自动备份原配置，可随时恢复。',25,12,$.NSColor.secondaryLabelColor);
     label('请先保存任务，并完全退出 Claude。',2,12,$.NSColor.secondaryLabelColor);
     alert.accessoryView=view;
     $.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
     if(Number(alert.runModal)!==1000)throw Error('cancelled');
-    return ['both','desktop','cli','restore'][Number(choice.indexOfSelectedItem)];
+    return ['both','desktop','cli','restore','privacy','codeOnly'][Number(choice.indexOfSelectedItem)];
 }
 function run(args){
     var packageDir=args[0];
@@ -118,9 +119,9 @@ function run(args){
     paths.shellFiles=shellFiles(home);
     paths.officialCli=officialCli(home);
     var backups=home+'/Library/Application Support/KividasSetup/backups';
-    function dialog(s){return app.displayDialog(s,{withTitle:'Kividas 一键配置 · V1.2',buttons:['好'],defaultButton:'好'});}
+    function dialog(s){return app.displayDialog(s,{withTitle:'Kividas 一键配置 · V1.3',buttons:['好'],defaultButton:'好'});}
     function choose(items,prompt){var result=app.chooseFromList(items,{withTitle:'Kividas 一键配置',withPrompt:prompt,defaultItems:[items[0]],multipleSelectionsAllowed:false});if(result===false)throw Error('cancelled');return result[0];}
-    function privacyUpdate(restore){
+    function privacyUpdate(restore,codeOnly){
         if(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_CONFIG_DIR')) || ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_USER_DATA_DIR')))throw Error('检测到自定义配置目录，请联系服务方适配该位置。');
         if($.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.anthropic.claudefordesktop').count>0)throw Error('请先保存任务，在 Claude 菜单选择 Quit Claude，并结束 CLI 会话，再运行更新。');
         ['/Library/Managed Preferences/com.anthropic.claudefordesktop.plist','/Library/Managed Preferences/'+ObjC.unwrap($.NSUserName())+'/com.anthropic.claudefordesktop.plist','/Library/Application Support/ClaudeCode/managed-settings.json'].forEach(function(p){if(exists(p))throw Error('此电脑有 Claude 管理策略，请联系管理员更新隐私设置。');});
@@ -129,18 +130,24 @@ function run(args){
             if(!pending.length)throw Error('没有可以恢复的隐私更新备份。');
             Kivi.restore(fs,backups+'/'+pending[0],paths);return '已恢复上一次隐私设置。请重新打开 Claude 和 CLI。';
         }
-        var plan=Kivi.privacyPlan(fs,paths);
+        var plan=Kivi.privacyPlan(fs,paths,codeOnly);
         var backup=backups+'/'+new Date().toISOString().replace(/[:.]/g,'-')+'-privacy-'+fs.uuid()+'.json';
         var changed=Kivi.commit(fs,plan.changes,backup);
-        var verify=Kivi.privacyPlan(fs,paths);
+        var verify=Kivi.privacyPlan(fs,paths,codeOnly);
         if(verify.changes.length||verify.clients.join(',')!==plan.clients.join(','))throw Error('更新后配置又发生变化，请保留备份并联系服务方。');
-        return (changed?'隐私设置已更新并备份。':'隐私设置已经生效，无需重复更新。')+'\n已核对：'+plan.clients.join('、')+(plan.skipped.length?'\n'+plan.skipped.join('\n'):'')+'\n\n请重新打开 Claude 和 CLI，新建会话后测试对话和工具调用。\n不需要重新登录、填写 Key 或安装识别码。\n本工具只验证本机配置；正常联网与工具调用需在新会话确认。\n如需撤销，重新运行一键配置并选择“恢复上一次配置”。';
+        var desktopNote=plan.clients.indexOf('Desktop')<0?'':(codeOnly?'\n此配置仅保留 Code，聊天和 Cowork 已关闭。':'')+
+            '\n请确认正在使用 Kividas 第三方模式。标准版仍可能直连下载组件，限制直连请参阅使用说明中的官方离线安装方式。';
+        return (changed?'已升级至 V1.3 并备份原配置。':'已是 V1.3，隐私设置已一致。')+desktopNote+'\n已核对：'+plan.clients.join('、')+(plan.skipped.length?'\n'+plan.skipped.join('\n'):'')+'\n\n请重新打开 Claude 和 CLI，新建会话后测试对话和工具调用。\n不需要重新登录、填写 Key 或安装识别码。\n本工具只验证本机配置；正常联网与工具调用需在新会话确认。\n如需撤销，重新运行一键配置并选择“恢复上一次配置”。';
     }
     // Dedicated pilot launchers update existing files without opening dialogs,
     // inspecting credentials, contacting the gateway or creating an identity.
     if(args[1]==='--privacy-only'||args[1]==='--restore-privacy')return privacyUpdate(args[1]==='--restore-privacy');
     try{
         var action=setupMenu(),target=action==='restore'?'both':action;
+        if(action==='privacy'||action==='codeOnly'){
+            dialog(privacyUpdate(false,action==='codeOnly'));
+            return;
+        }
         if(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_CONFIG_DIR')) || ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CLAUDE_USER_DATA_DIR')))throw Error('检测到自定义配置目录，请联系服务方适配该位置。');
         if($.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.anthropic.claudefordesktop').count>0)throw Error('桌面与 CLI 共用部分配置。请先保存任务，退出 Claude 并结束 CLI 会话，再运行工具。');
         if(target!=='cli'){
@@ -178,6 +185,7 @@ function run(args){
         var changed=Kivi.commit(fs,changes,backup);
         if(target==='mcp'){dialog((changed?'用量 MCP 已接入并自动备份。':'用量 MCP 已配置，无需重复写入。')+'\n身份来源：'+selectedSource+'\n\n请重新打开 Claude Code 会话，再说“查询我的 Kividas 用量”。原网关配置保持不变。');return;}
         var repaired=changes.some(function(x){return paths.shellFiles.indexOf(x.path)>=0;});
-        dialog((changed?'已完成接入、用量 MCP 和隐私设置。自动更新、内置浏览器、部分在线预览及遥测已关闭。\n原配置已自动备份；项目文件、记忆和历史记录保留。':'配置已经一致，无需重复写入。')+(repaired?'\n已修复旧 Claude 命令入口，请打开新的终端窗口。':'')+'\n\n重新打开 Claude，并新建会话。桌面首次可能需要 Continue。桌面启动设置已配置，无需安装辅助程序。\n\nCLI 可用 /status 检查连接，再发送一条消息。\n需要撤销时，运行本工具并选择“恢复上一次配置”。');
+        dialog((changed?'已完成接入、用量 MCP 和隐私设置。自动更新、内置浏览器、部分在线预览及遥测已关闭。\n原配置已自动备份；项目文件、记忆和历史记录保留。':'配置已经一致，无需重复写入。')+(repaired?'\n已修复旧 Claude 命令入口，请打开新的终端窗口。':'')+
+            (target==='cli'?'':'\n\n请在 Kividas 第三方模式下新建会话。标准版仍可能直连下载组件，限制直连请参阅使用说明中的官方离线安装方式。')+'\n\nCLI 可用 /status 检查连接，再发送一条消息。\n需要撤销时，运行本工具并选择“恢复上一次配置”。');
     }catch(e){if(String(e).indexOf('cancelled')>=0||e.errorNumber===-128)return;dialog(String(e.message||e));}
 }

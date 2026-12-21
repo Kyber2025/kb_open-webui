@@ -16,6 +16,7 @@ RESOURCE_FILES = {
     'kividas-gateway-setup-r4.zip': 'application/zip',
     'kividas-gateway-setup-r5.zip': 'application/zip',
     'kividas-gateway-setup-r6.zip': 'application/zip',
+    'kividas-gateway-setup-v1.3.zip': 'application/zip',
     'kividas-gateway-setup-v1.2.zip': 'application/zip',
     'kividas-gateway-setup-v1.1.zip': 'application/zip',
     'kividas-gateway-setup-v1.zip': 'application/zip',
@@ -31,6 +32,9 @@ async def download_resource(filename: str, user=Depends(get_verified_user)):
     from open_webui.env import FRONTEND_BUILD_DIR
     if filename not in RESOURCE_FILES:
         raise HTTPException(404, '资料不存在')
+    # A cached console may still link to an obsolete setup ZIP.
+    if filename.startswith('kividas-gateway-setup-'):
+        filename = 'kividas-gateway-setup-v1.3.zip'
     origin = await customer_usage_url(user.id)
     folder = FRONTEND_BUILD_DIR / 'gateway'
     if origin == 'https://proxy.kividas.com/':
