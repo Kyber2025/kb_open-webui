@@ -59,14 +59,16 @@ function checkMcpKey(key){
     var payload=JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'kividas-setup',version:'1.1'}}});
     var task=$.NSTask.alloc.init, input=$.NSPipe.pipe, output=$.NSPipe.pipe;
     task.launchPath='/usr/bin/curl';
-    task.arguments=['--silent','--show-error','--proto','=https','--tlsv1.3','--max-time','15','--request','POST','--header','Content-Type: application/json','--header','Accept: application/json, text/event-stream','--data-binary',payload,'--config','-','--write-out','\\n%{http_code}','https://ai.kividas.com/api/mcp/usage'];
+    // The TLS minimum is independent of the Gateway configuration version.
+    // macOS Secure Transport curl can reject a TLS 1.3 minimum with exit code 4.
+    task.arguments=['--disable','--silent','--show-error','--proto','=https','--tlsv1.2','--max-time','15','--request','POST','--header','Content-Type: application/json','--header','Accept: application/json, text/event-stream','--data-binary',payload,'--config','-','--write-out','\\n%{http_code}','https://ai.kividas.com/api/mcp/usage'];
     task.standardInput=input;task.standardOutput=output;task.standardError=$.NSPipe.pipe;
     task.launch;
     input.fileHandleForWriting.writeData($('header = "Authorization: Bearer '+key+'"\n').dataUsingEncoding($.NSUTF8StringEncoding));
     input.fileHandleForWriting.closeFile;
     var raw=ObjC.unwrap($.NSString.alloc.initWithDataEncoding(output.fileHandleForReading.readDataToEndOfFile,$.NSUTF8StringEncoding));
     task.waitUntilExit;
-    if(task.terminationStatus!==0)throw Error('暂时无法连接用量服务，请联网后重试。本次未修改配置。');
+    if(task.terminationStatus!==0)throw Error('暂时无法连接用量服务（curl '+task.terminationStatus+'）。本次未修改配置。');
     var cut=raw.lastIndexOf('\n'), status=Number(raw.substring(cut+1));
     if(status===401||status===403)return false;
     if(status!==200)throw Error('用量服务暂不可用，请稍后重试。本次未修改配置。');

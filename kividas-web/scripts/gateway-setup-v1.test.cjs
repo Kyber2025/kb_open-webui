@@ -7,6 +7,26 @@ const key='sk-kiv-desktop-'+'A'.repeat(43),id='00000000-0000-4000-8000-000000000
 const paths={desktop:'/d',cli:'/c/settings.json',mcp:'/c/.claude.json'};
 function memory(seed={}){const files={...seed};let fail;return {files,read:p=>Object.hasOwn(files,p)?files[p]:null,write:(p,x)=>{if(p===fail){fail=null;throw Error('injected');}files[p]=x;},remove:p=>delete files[p],list:p=>Object.keys(files).filter(x=>x.startsWith(p+'/')).map(x=>x.slice(p.length+1)),uuid:()=>id,fail:p=>{fail=p;}};}
 let cases=0;
+// Exercise the same Mac preflight that runs before configuration is written.
+{
+ const task={terminationStatus:0};
+ let reply='{"result":{"serverInfo":{"name":"kividas-usage"}}}\n200';
+ const $=Object.assign(text=>({dataUsingEncoding:()=>text}),{
+  NSFileManager:{},NSTask:{alloc:{init:task}},
+  NSPipe:{get pipe(){return {fileHandleForWriting:{writeData(){}},fileHandleForReading:{}};}},
+  NSString:{alloc:{initWithDataEncoding:()=>reply}}
+ });
+ const mac=vm.createContext({$,ObjC:{import(){},unwrap:x=>x}});
+ vm.runInContext(fs.readFileSync(__dirname+'/gateway-setup-v1/mac.js','utf8'),mac);
+ assert.equal(mac.checkMcpKey(key),true);
+ assert.equal(task.launchPath,'/usr/bin/curl');
+ assert.deepEqual(Array.from(task.arguments).filter(arg=>arg.startsWith('--tls')),['--tlsv1.2']);
+ assert.equal(task.arguments[0],'--disable');
+ assert.equal(task.arguments[task.arguments.indexOf('--proto')+1],'=https');
+ assert.ok(!task.arguments.some(arg=>arg==='-k'||arg==='--insecure'||arg.includes(key)));cases++;
+ reply='{}\n401';assert.equal(mac.checkMcpKey(key),false);cases++;
+ task.terminationStatus=4;assert.throws(()=>mac.checkMcpKey(key),/curl 4/);cases++;
+}
 for(const target of ['desktop','cli','both']){
  const old=JSON.stringify({promptCacheTtl:'5m',env:{KEEP:'value',ANTHROPIC_AUTH_TOKEN:'another-provider',CLAUDE_CODE_PROMPT_CACHE_TTL:'5m',FORCE_PROMPT_CACHING_5M:'1',CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL:'5m'},permissions:{allow:['Read']}});
  const f=memory({[paths.cli]:old});const plan=K.plan(f,paths,target,{key,id});
